@@ -743,3 +743,35 @@ body.dark-mode :is(button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--primary-link);
   outline-offset: 2px;
 }
+
+/* 站內共用視窗：沿用網站主題變數，包含深淺色與焦點狀態。 */
+.site-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 24px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, .20);
+}
+.site-dialog::backdrop { background: rgba(15, 23, 42, .48); }
+.site-dialog h2 { margin: 0 0 12px; font-size: 1.2rem; }
+.site-dialog p { margin: 0 0 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.site-dialog .field { margin-bottom: 20px; }
+.site-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.site-dialog-actions button { min-width: 76px; }
+.site-dialog button.site-dialog-danger {
+  background: #fef2f2;
+  border-color: var(--danger-border);
+  color: #991b1b;
+  font-weight: 600;
+}
+.site-dialog button.site-dialog-danger:hover:not(:disabled) { background: #fee2e2; }
+body.dark-mode .site-dialog { box-shadow: none; }
+body.dark-mode .site-dialog::backdrop { background: rgba(9, 10, 14, .68); }
+body.dark-mode .site-dialog button.site-dialog-danger { background: #38292e; color: var(--danger); }
+body.dark-mode .site-dialog button.site-dialog-danger:hover:not(:disabled) { background: #50343c; }

@@ -294,6 +294,22 @@
     </section>
   </main>
 
+  <!-- 站內共用確認、警告與輸入視窗 -->
+  <dialog id="siteDialog" class="site-dialog" aria-labelledby="siteDialogTitle" aria-describedby="siteDialogMessage">
+    <form id="siteDialogForm">
+      <h2 id="siteDialogTitle"></h2>
+      <p id="siteDialogMessage"></p>
+      <div id="siteDialogField" class="field hidden">
+        <label for="siteDialogInput">新名稱</label>
+        <input id="siteDialogInput" type="text" autocomplete="off" />
+      </div>
+      <div class="site-dialog-actions">
+        <button id="siteDialogCancel" type="button">取消</button>
+        <button id="siteDialogConfirm" type="submit" class="primary">確定</button>
+      </div>
+    </form>
+  </dialog>
+
   <script>
     // Firebase Web SDK 設定（Authentication + Cloud Firestore）
     const FIREBASE_CONFIG = {
@@ -435,6 +451,83 @@
     // =========================================================================
     // 4. 基礎工具函式
     // =========================================================================
+    // 共用非同步站內視窗；所有文字使用 textContent，避免將使用者輸入解析成 HTML。
+    const dialogUI = Object.fromEntries([
+      "Title", "Message", "Field", "Input", "Cancel", "Confirm", "Form"
+    ].map(name => [name, document.getElementById("siteDialog" + name)]));
+    const siteDialog = document.getElementById("siteDialog");
+    let activeSiteDialog = null;
+
+    function finishSiteDialog(accepted = false) {
+      if (!activeSiteDialog) return;
+      const pending = activeSiteDialog;
+      const result = pending.kind === "prompt" ? (accepted ? dialogUI.Input.value : null) : Boolean(accepted);
+      activeSiteDialog = null;
+      if (siteDialog.open) siteDialog.close();
+      dialogUI.Input.value = "";
+      dialogUI.Title.textContent = "";
+      dialogUI.Message.textContent = "";
+      pending.resolve(result);
+    }
+
+    function openSiteDialog({kind = "confirm", title, message, value = "", confirmText = "確定", danger = false}) {
+      // 背景操作若發生錯誤，先取消未確認的操作，再顯示錯誤。
+      if (activeSiteDialog) {
+        if (kind !== "alert") return Promise.resolve(kind === "prompt" ? null : false);
+        finishSiteDialog(false);
+      }
+      return new Promise(resolve => {
+        activeSiteDialog = {kind, resolve};
+        dialogUI.Title.textContent = title;
+        dialogUI.Message.textContent = message;
+        dialogUI.Field.classList.toggle("hidden", kind !== "prompt");
+        dialogUI.Input.disabled = kind !== "prompt";
+        dialogUI.Input.value = kind === "prompt" ? value : "";
+        dialogUI.Cancel.classList.toggle("hidden", kind === "alert");
+        dialogUI.Confirm.textContent = confirmText;
+        dialogUI.Confirm.className = danger ? "danger site-dialog-danger" : "primary";
+        try {
+          siteDialog.showModal();
+          // 確認視窗預設聚焦取消，避免誤按 Enter 觸發刪除。
+          if (kind === "prompt") {
+            dialogUI.Input.focus();
+            dialogUI.Input.select();
+          } else if (kind === "alert") {
+            dialogUI.Confirm.focus();
+          } else {
+            dialogUI.Cancel.focus();
+          }
+        } catch (err) {
+          console.error("無法開啟站內視窗", err);
+          finishSiteDialog(false);
+        }
+      });
+    }
+
+    const siteConfirm = (title, message, confirmText = "確定", danger = false) =>
+      openSiteDialog({title, message, confirmText, danger});
+    const sitePrompt = (title, message, value = "") =>
+      openSiteDialog({kind: "prompt", title, message, value, confirmText: "儲存"});
+    const siteAlert = (title, message) =>
+      openSiteDialog({kind: "alert", title, message});
+
+    dialogUI.Form.addEventListener("submit", event => {
+      event.preventDefault();
+      finishSiteDialog(true);
+    });
+    dialogUI.Cancel.addEventListener("click", () => finishSiteDialog(false));
+    siteDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      finishSiteDialog(false);
+    });
+    siteDialog.addEventListener("close", () => {
+      if (!siteDialog.open) finishSiteDialog(false);
+    });
+
+    function dialogEditorSessionMatches(epoch, account) {
+      return epoch === authEpoch && account === state.userEmail && isEditor();
+    }
+
     function normalizeAccount(raw = "") {
       return String(raw).trim().toLowerCase();
     }
@@ -908,6 +1001,7 @@
     }
 
     function clearAuthSession() {
+      finishSiteDialog(false);
       state.userEmail = null;
       state.userRole = null;
       state.articles = [];
@@ -1294,6 +1388,28 @@
       });
     }
 
+    // 議題卡片只顯示純文字摘要，不改動實際內文、搜尋或閱讀頁排版。
+    function articleSnippetText(rawContent = "") {
+      let text = String(rawContent).replace(/\r\n?/g, "\n");
+      text = text.replace(/^#{1,3} (.+)$/gm, "$1")
+        .replace(/^(?:  )?- (.+)$/gm, "$1");
+
+      // 保護連結標題及引言中的實際文字，避免誤刪其中的符號。
+      const tokens = [];
+      let salt = 0;
+      let marker = "\uE0000\uE000";
+      while (text.includes(marker)) marker = "\uE000" + (++salt) + "\uE000";
+      const stash = value => marker + (tokens.push(value) - 1) + "\uE001";
+      text = text.replace(/`([^`\n]+)`/g, (_, value) => stash(value));
+      text = text.replace(wikiLinkPattern(), (full, title) => title.trim() ? stash(title.trim()) : full);
+      text = text.replace(/\*\*\*(.+?)\*\*\*/g, "$1")
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "$1")
+        .replace(/~~(.+?)~~/g, "$1")
+        .replace(/__(.+?)__/g, "$1");
+      return text.replace(new RegExp(marker + "(\\d+)\\uE001", "g"), (_, id) => tokens[Number(id)]).trim();
+    }
+
     function renderCategoryOverview() {
       const catLabel = state.selectedCategory === "ALL" ? "全部議題" : state.selectedCategory;
       const items = getFilteredArticles();
@@ -1309,7 +1425,7 @@
       }
 
       items.forEach((art) => {
-        const snippetText = stripWikiSyntaxToPlainText(art.content || "");
+        const snippetText = articleSnippetText(art.content || "");
         const card = document.createElement("div");
         card.className = "topic-card";
         card.innerHTML = `
@@ -1400,8 +1516,10 @@
         const renameBtn = document.createElement("button");
         renameBtn.textContent = "重新命名";
         renameBtn.addEventListener("click", async () => {
-          const nextName = prompt(`請輸入「${cat}」的新分類名稱：`, cat);
-          if (nextName !== null) {
+          if (!isEditor() || backupBusy) return;
+          const epoch = authEpoch, account = state.userEmail;
+          const nextName = await sitePrompt("重新命名分類", `請輸入「${cat}」的新分類名稱：`, cat);
+          if (nextName !== null && dialogEditorSessionMatches(epoch, account) && state.categories.includes(cat)) {
             await renameCategory(cat, nextName);
           }
         });
@@ -1411,8 +1529,10 @@
         delBtn.textContent = "刪除";
         delBtn.disabled = state.categories.length <= 1;
         delBtn.addEventListener("click", async () => {
-          if (confirm(`確定要刪除分類「${cat}」嗎？`)) {
-            await deleteCategory(cat);
+          if (!isEditor() || backupBusy) return;
+          const epoch = authEpoch, account = state.userEmail;
+          if (await siteConfirm("確認刪除分類", `確定要刪除分類「${cat}」嗎？`, "確認刪除", true)) {
+            if (dialogEditorSessionMatches(epoch, account) && state.categories.includes(cat)) await deleteCategory(cat);
           }
         });
 
@@ -1486,7 +1606,13 @@
         delBtn.className = "danger";
         delBtn.textContent = "移除";
         delBtn.disabled = isLastEditor || locked;
-        delBtn.addEventListener("click", () => removeUserRole(entry.account));
+        delBtn.addEventListener("click", async () => {
+          if (delBtn.disabled || !isOwner() || backupBusy) return;
+          const epoch = authEpoch, account = state.userEmail;
+          if (await siteConfirm("確認移除人員", `確定移除「${entry.account}」的資料庫存取權限嗎？`, "確認移除", true)) {
+            if (dialogEditorSessionMatches(epoch, account) && isOwner()) await removeUserRole(entry.account);
+          }
+        });
 
         const roleText = entry.role === "editor"
           ? (entry.isCreator ? "網站建立者 (Editor)" : "Editor")
@@ -1881,11 +2007,19 @@
       const review = backupReview;
       try {
         assertBackupSession(review.session);
-        if (!confirm(review.mode === "replace"
-          ? "完整還原會覆蓋備份中的資料並移除備份未包含的現有條目與分類。確定執行？"
-          : "確定合併匯入？重複條目不會覆蓋。")) return;
-        if (review.roles && !confirm("你已選擇同時還原人員權限。確定變更人員權限？")) return;
         setBackupBusy(true);
+        const epoch = authEpoch;
+        if (!await siteConfirm(review.mode === "replace" ? "確認完整還原" : "確認合併匯入",
+          review.mode === "replace"
+            ? "完整還原會覆蓋備份中的資料並移除備份未包含的現有條目與分類。確定執行？"
+            : "確定合併匯入？重複條目不會覆蓋。",
+          "確認執行", review.mode === "replace")) return;
+        if (epoch !== authEpoch || backupReview !== review || !backupUI.Saved.checked) return;
+        assertBackupSession(review.session);
+        if (review.roles && !await siteConfirm("確認還原人員權限",
+          "你已選擇同時還原人員權限。確定變更人員權限？", "確認變更", true)) return;
+        if (epoch !== authEpoch || backupReview !== review || !backupUI.Saved.checked) return;
+        assertBackupSession(review.session);
         backupStatus("正在確認資料沒有異動並執行匯入…");
         const fresh = await readBackupSnapshot(review.session);
         if (snapshotFingerprint(fresh.data) !== snapshotFingerprint(review.current.data)) {
@@ -1956,7 +2090,7 @@
     // =========================================================================
     window.addEventListener("unhandledrejection", (event) => {
       event.preventDefault();
-      alert("操作未完成：" + authErrorMessage(event.reason) + "\n請重新整理確認雲端資料，再決定是否重試。");
+      void siteAlert("操作未完成", authErrorMessage(event.reason) + "\n請重新整理確認雲端資料，再決定是否重試。");
     });
     el.btnLogin.addEventListener("click", handleGoogleLogin);
     el.btnLogout.addEventListener("click", handleGoogleLogout);
@@ -1988,9 +2122,14 @@
     });
 
     el.btnDeleteArticle.addEventListener("click", async () => {
-      if (!isEditor() || !state.selectedArticleId) return;
-      if (confirm("確定要刪除此條目嗎？")) {
-        await deleteArticleFromStore(state.selectedArticleId);
+      if (!isEditor() || !state.selectedArticleId || backupBusy) return;
+      const article = state.articles.find(a => a.id === state.selectedArticleId);
+      if (!article) return;
+      const epoch = authEpoch, account = state.userEmail;
+      if (await siteConfirm("確認刪除條目", `確定要刪除條目「${article.title}」嗎？刪除後無法復原。`, "確認刪除", true)) {
+        if (dialogEditorSessionMatches(epoch, account) && state.articles.some(a => a.id === article.id)) {
+          await deleteArticleFromStore(article.id);
+        }
       }
     });
 
@@ -2004,7 +2143,7 @@
       const title = el.inputTitle.value.trim();
       const content = el.inputContent.value.trim();
       if (!title || !content) {
-        alert("請填寫標題與內容。");
+        await siteAlert("資料尚未填寫完成", "請填寫標題與內容。");
         return;
       }
       await saveArticleToStore(
