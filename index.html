@@ -219,6 +219,9 @@
               <li>
                 <strong>標題修改自動連動：</strong>當你修改某篇被連結詞條的標題並儲存後，其他條目內文裡的 <code>[[...]]</code> 目標標題會自動同步更新。
               </li>
+              <li>
+                <strong>自動反向連結：</strong>若其他條目連結至目前條目，且目前條目的內文尚未連結回該條目，閱讀時會在內文下方自動顯示「相關參考」。移除原連結後，相關參考也會隨最新資料更新，不會寫入編輯內容。
+              </li>
             </ul>
             </details>
 
@@ -473,6 +476,85 @@
       return rawContent.replace(/\[\[([^\]\[|]+)\]\]/g, (_, rawTitle) => rawTitle.trim());
     }
 
+    // 反向連結索引：只存在瀏覽器記憶體，不寫入 Firestore 或備份。
+    let wikiLinkIndex = {
+      byTitle: new Map(), byId: new Map(), incoming: new Map(), outgoing: new Map()
+    };
+
+    function normalizeWikiTitle(title) {
+      return String(title ?? "").trim().toLowerCase();
+    }
+
+    // 與內文渲染共用語法；行內程式碼的暫存標記不得被當作連結標題。
+    function wikiLinkPattern() {
+      return /\[\[([^\]\[|\r\n\uE000\uE001]+)\]\]/g;
+    }
+
+    function rebuildWikiLinkIndex() {
+      const byTitle = new Map();
+      const byId = new Map();
+      const incoming = new Map();
+      const outgoing = new Map();
+
+      for (const article of state.articles) {
+        byId.set(article.id, article);
+        const title = normalizeWikiTitle(article.title);
+        // 同名時沿用既有正向連結的第一筆比對原則。
+        if (title && !byTitle.has(title)) byTitle.set(title, article);
+      }
+
+      for (const source of state.articles) {
+        const links = new Set();
+        // 保護行內程式碼，避免將語法示範當作實際連結。
+        if (typeof source.content !== "string" || !source.content.includes("[[")) continue;
+        const content = source.content.replace(/\r\n?/g, "\n")
+          .replace(/`([^`\n]+)`/g, "\uE000\uE001");
+        for (const match of content.matchAll(wikiLinkPattern())) {
+          const target = byTitle.get(normalizeWikiTitle(match[1]));
+          if (target && target.id !== source.id) links.add(target.id);
+        }
+        if (links.size === 0) continue;
+        outgoing.set(source.id, links);
+        for (const targetId of links) {
+          if (!incoming.has(targetId)) incoming.set(targetId, new Set());
+          incoming.get(targetId).add(source.id);
+        }
+      }
+      wikiLinkIndex = { byTitle, byId, incoming, outgoing };
+    }
+
+    function getArticleBacklinks(articleId) {
+      const incoming = wikiLinkIndex.incoming.get(articleId);
+      if (!incoming) return [];
+      const outgoing = wikiLinkIndex.outgoing.get(articleId);
+      return [...incoming]
+        .filter(id => id !== articleId && !outgoing?.has(id))
+        .map(id => wikiLinkIndex.byId.get(id))
+        .filter(Boolean)
+        .sort((a, b) => {
+          const x = normalizeWikiTitle(a.title), y = normalizeWikiTitle(b.title);
+          return x < y ? -1 : x > y ? 1 : String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
+        });
+    }
+
+    function appendArticleBacklinks(articleId) {
+      const related = getArticleBacklinks(articleId);
+      if (!related.length) return;
+      const paragraph = document.createElement("p");
+      paragraph.className = "article-backlinks";
+      paragraph.appendChild(document.createTextNode("相關參考："));
+      related.forEach((article, i) => {
+        if (i) paragraph.appendChild(document.createTextNode("、"));
+        const link = document.createElement("a");
+        link.className = "wiki-link";
+        link.href = "#";
+        link.setAttribute("data-jump-id", article.id);
+        link.textContent = article.title;
+        paragraph.appendChild(link);
+      });
+      el.articleContent.appendChild(paragraph);
+    }
+
     function rewriteWikiLinksInContent(content = "", oldTitle = "", newTitle = "") {
       const cleanOld = oldTitle.trim().toLowerCase();
       const cleanNew = newTitle.trim();
@@ -593,6 +675,7 @@
         throw Object.assign(new Error("帳號角色已變更，請重新登入。"), {code:"permission-denied"});
       }
       state.articles = articles;
+      rebuildWikiLinkIndex();
       state.roles = roles;
       state.categories = mergeCategoriesWithArticles(baseCategories, articles);
       if (state.userEmail === account) state.userRole = role.role;
@@ -814,6 +897,7 @@
       state.userEmail = null;
       state.userRole = null;
       state.articles = [];
+      rebuildWikiLinkIndex();
       state.roles = {};
       state.selectedArticleId = null;
       state.selectedCategory = "ALL";
@@ -1079,16 +1163,16 @@
       };
       // 先保護行內程式碼，避免其中的語法被解析。
       let text = String(raw).replace(/`([^`\n]+)`/g, (_, value) => stash(`<code>${escapeHtml(value)}</code>`));
-      text = escapeHtml(text);
-      text = text.replace(/\[\[([^\]\[|]+)\]\]/g, (full, title) => {
+      text = text.replace(wikiLinkPattern(), (full, title) => {
         const targetTitle = title.trim();
         if (!targetTitle) return full;
-        const found = state.articles.find(a => a.title.trim().toLowerCase() === targetTitle.toLowerCase());
+        const found = wikiLinkIndex.byTitle.get(normalizeWikiTitle(targetTitle));
         if (found) {
           return stash(`<span class="wiki-link" data-jump-id="${escapeHtml(found.id)}">${escapeHtml(targetTitle)}</span>`);
         }
         return stash(`<span class="wiki-link missing" data-missing-title="${escapeHtml(targetTitle)}" title="建立詞條：${escapeHtml(targetTitle)}">${escapeHtml(targetTitle)}?</span>`);
       });
+      text = escapeHtml(text);
       text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
       text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
       text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
@@ -1246,12 +1330,14 @@
       el.articleTags.textContent = (art.tags || []).join(" ");
       el.articleUpdated.textContent = `更新日期：${art.updatedAt || ""}（${art.updatedBy || ""}）`;
       el.articleContent.innerHTML = renderWikiContent(art.content);
+      appendArticleBacklinks(art.id);
 
       el.btnEditArticle.classList.toggle("hidden", !isEditor());
       el.btnDeleteArticle.classList.toggle("hidden", !isEditor());
 
       el.articleContent.querySelectorAll("[data-jump-id]").forEach((linkEl) => {
-        linkEl.addEventListener("click", () => {
+        linkEl.addEventListener("click", (event) => {
+          event.preventDefault();
           state.selectedArticleId = linkEl.getAttribute("data-jump-id");
           state.currentPage = "view";
           renderAll();
@@ -1809,6 +1895,7 @@
         assertBackupSession(review.session);
         const next = review.plan.next;
         state.articles = next.articles;
+        rebuildWikiLinkIndex();
         state.categories = next.categories;
         state.roles = Object.fromEntries(next.roles.map(item => [item.key, item]));
         state.selectedArticleId = state.articles.find(a => a.id === state.selectedArticleId)?.id || state.articles[0]?.id || null;
