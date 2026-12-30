@@ -878,14 +878,18 @@
       };
 
 
-      if (isFirestoreReady()) {
-        await fsSDK.setDoc(fsSDK.doc(firestoreDB, "users", accountKey), payload, { merge: true });
-      } else {
-        const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
-        saveLocalRoles(nextRoles);
+      try {
+        if (isFirestoreReady()) {
+          await fsSDK.setDoc(fsSDK.doc(firestoreDB, "users", accountKey), payload, { merge: true });
+        } else {
+          const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
+          saveLocalRoles(nextRoles);
+        }
+        await loadAllData();
+        renderAll();
+      } catch (err) {
+        showSettingsWarning(authErrorMessage(err));
       }
-      await loadAllData();
-      renderAll();
     }
 
     async function removeUserRole(emailRaw) {
@@ -905,15 +909,19 @@
       }
 
 
-      if (isFirestoreReady()) {
-        await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "users", accountKey));
-      } else {
-        const nextRoles = { ...getLocalRoles() };
-        delete nextRoles[accountKey];
-        saveLocalRoles(nextRoles);
+      try {
+        if (isFirestoreReady()) {
+          await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "users", accountKey));
+        } else {
+          const nextRoles = { ...getLocalRoles() };
+          delete nextRoles[accountKey];
+          saveLocalRoles(nextRoles);
+        }
+        await loadAllData();
+        renderAll();
+      } catch (err) {
+        showSettingsWarning(authErrorMessage(err));
       }
-      await loadAllData();
-      renderAll();
     }
 
     // =========================================================================
@@ -988,7 +996,10 @@
         "auth/cancelled-popup-request": "Google 登入視窗已取消，請再試一次。",
         "auth/network-request-failed": "無法連線至 Firebase Authentication，請確認網路。",
         "auth/account-exists-with-different-credential": "此信箱已使用其他登入方式註冊，請至 Firebase 確認帳號設定。",
-        "auth/operation-not-supported-in-this-environment": "請使用 HTTPS 網站或已授權的 localhost，不要直接開啟 HTML 檔案。"
+        "auth/operation-not-supported-in-this-environment": "請使用 HTTPS 網站或已授權的 localhost，不要直接開啟 HTML 檔案。",
+        "unavailable": "Firestore 雲端資料庫目前無法連線（unavailable），請檢查網路、防火牆或 Firebase 主控台狀態後再試。",
+        "permission-denied": "Firestore 安全規則拒絕存取（permission-denied），請確認主控台規則已發布且帳號在名單內。",
+        "failed-precondition": "Firestore 查詢條件或資料庫設定尚未就緒（failed-precondition），請檢查主控台。"
       };
       return messages[err?.code] || "Google 登入未完成，請重試。" + (err?.code ? "（" + err.code + "）" : "");
     }
@@ -1029,12 +1040,17 @@
         if (account === OWNER_EMAIL) {
           roleData = { ...INITIAL_ROLES[OWNER_EMAIL] };
         } else if (isFirestoreReady()) {
-          const roleSnap = await fsSDK.getDoc(fsSDK.doc(firestoreDB, "users", account));
-          if (roleSnap.exists()) {
-            const d = roleSnap.data() || {};
-            if (["editor", "viewer"].includes(d.role)) {
-              roleData = { key: account, account, role: d.role, isCreator: Boolean(d.isCreator) };
+          try {
+            const roleSnap = await fsSDK.getDoc(fsSDK.doc(firestoreDB, "users", account));
+            if (roleSnap.exists()) {
+              const d = roleSnap.data() || {};
+              if (["editor", "viewer"].includes(d.role)) {
+                roleData = { key: account, account, role: d.role, isCreator: Boolean(d.isCreator) };
+              }
             }
+          } catch (fsErr) {
+            await rejectVerifiedSession(authErrorMessage(fsErr), epoch);
+            return;
           }
         } else {
           roleData = getLocalRoles()[account];
@@ -1043,7 +1059,12 @@
           await rejectVerifiedSession("此 Google 帳號尚未加入人員權限名單，請聯繫管理員。", epoch);
           return;
         }
-        await loadAllData();
+        try {
+          await loadAllData();
+        } catch (fsErr) {
+          await rejectVerifiedSession(authErrorMessage(fsErr), epoch);
+          return;
+        }
         if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
         showVerifiedSession(account, roleData);
         el.authStatus.textContent = "";
