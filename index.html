@@ -26,21 +26,15 @@
     </div>
   </header>
 
-  <!-- 登入畫面 -->
-  <section id="loginScreen" class="login-wrap">
+  <!-- Google 第三方登入 -->
+  <section id="loginScreen" class="auth-panel">
     <h1>紫晶設計資料庫</h1>
-    <div id="loginError" class="alert error hidden"></div>
-    <form id="loginForm" class="login-form">
-      <input
-        id="loginAccountInput"
-        class="login-input"
-        type="text"
-        required
-        autocomplete="username"
-        placeholder="請輸入工作帳號"
-      />
-      <button id="btnLogin" type="submit" class="primary">登入</button>
-    </form>
+    <div id="loginError" class="alert error hidden" role="alert"></div>
+    <button id="btnLogin" type="button" class="google-signin" disabled>
+      使用 Google 帳號登入
+    </button>
+    <p id="authStatus" class="auth-status" role="status" aria-live="polite">正在載入登入服務…</p>
+    <noscript><p>請啟用 JavaScript 後重新整理頁面。</p></noscript>
   </section>
 
   <!-- 主應用程式 -->
@@ -147,12 +141,12 @@
         <div class="settings-block editor-only-settings">
           <h2 class="section-heading">人員權限管理</h2>
           <p class="section-desc">
-            可編輯人員（<code>editor</code>）可在此切換他人權限，系統至少需保留一位 <code>editor</code>。
+            可編輯人員（<code>editor</code>）可在此切換他人權限。請使用完整 Google 電子郵件；本機名單不會同步至 Firebase。
           </p>
           <div id="settingsAlert" class="alert warn hidden"></div>
 
           <form id="addUserForm" class="add-user-form">
-            <input id="newUserEmail" class="add-user-email" type="text" required placeholder="請輸入工作帳號" />
+            <input id="newUserEmail" class="add-user-email" type="email" required placeholder="請輸入完整 Google 電子郵件" />
             <select id="newUserRole" class="add-user-role">
               <option value="editor">可編輯人員 (Editor)</option>
               <option value="viewer">只能觀看 (Viewer)</option>
@@ -163,7 +157,7 @@
           <table>
             <thead>
               <tr>
-                <th>工作帳號</th>
+                <th>Google 電子郵件</th>
                 <th>目前權限</th>
                 <th>權限切換</th>
                 <th>移除</th>
@@ -286,10 +280,20 @@
   </main>
 
   <script>
-    // 本機帳號與瀏覽器儲存
+    // Firebase Web SDK 設定（只使用 Authentication）
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBxqlhq3o7-tHxglZGVNktnWWDhE7KC0W8",
+      authDomain: "amedatabase-11067.firebaseapp.com",
+      projectId: "amedatabase-11067",
+      storageBucket: "amedatabase-11067.firebasestorage.app",
+      messagingSenderId: "105412924765",
+      appId: "1:105412924765:web:bf3a47923dd3b2b831c4b4",
+      measurementId: "G-VL8VZVNPFP"
+    };
+
+    const OWNER_EMAIL = "ame95g@gmail.com";
     const INITIAL_ROLES = {
-      "ame95x": { key: "ame95x", account: "ame95x", role: "editor", isCreator: true },
-      "ame95g": { key: "ame95g", account: "ame95g", role: "editor", isCreator: false }
+      [OWNER_EMAIL]: { key: OWNER_EMAIL, account: OWNER_EMAIL, role: "editor", isCreator: true }
     };
 
     const DEFAULT_CATEGORIES = [
@@ -329,8 +333,7 @@
       btnToggleTheme: document.getElementById("btnToggleTheme"),
       loginScreen: document.getElementById("loginScreen"),
       loginError: document.getElementById("loginError"),
-      loginForm: document.getElementById("loginForm"),
-      loginAccountInput: document.getElementById("loginAccountInput"),
+      authStatus: document.getElementById("authStatus"),
       appLayout: document.getElementById("appLayout"),
       loggedInNav: document.getElementById("loggedInNav"),
       roleBadge: document.getElementById("roleBadge"),
@@ -447,11 +450,12 @@
     // =========================================================================
     // 5. 本機儲存輔助
     // =========================================================================
+    function isFullEmail(value) {
+      return typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    }
+
     function buildDefaultRolesMap() {
-      return {
-        ame95x: { ...INITIAL_ROLES.ame95x },
-        ame95g: { ...INITIAL_ROLES.ame95g }
-      };
+      return { [OWNER_EMAIL]: { ...INITIAL_ROLES[OWNER_EMAIL] } };
     }
 
     function getLocalRoles() {
@@ -463,23 +467,23 @@
           return fallbackMap;
         }
         const parsed = JSON.parse(saved);
-        if (!parsed || typeof parsed !== "object") {
-          return fallbackMap;
-        }
-        const normalized = {};
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallbackMap;
+        const normalized = Object.create(null);
         for (const [k, v] of Object.entries(parsed)) {
           if (!v || typeof v !== "object") continue;
           const cleanKey = normalizeAccount(v.account || v.email || k || "");
-          if (!cleanKey) continue;
-          const roleVal = v.role === "editor" || v.role === "viewer" ? v.role : "viewer";
+          if (!cleanKey || Object.prototype.hasOwnProperty.call(Object.prototype, cleanKey)) continue;
+          // 舊版工作帳號保留於名單，但不接受前綴比對，也不猜測信箱網域。
+          if (cleanKey === "ame95g") continue; // 已知的建立者信箱由固定設定接管。
           normalized[cleanKey] = {
             key: cleanKey,
             account: cleanKey,
-            role: roleVal,
-            isCreator: Boolean(v.isCreator || INITIAL_ROLES[cleanKey]?.isCreator)
+            role: v.role === "editor" ? "editor" : "viewer",
+            isCreator: false
           };
         }
-        return Object.keys(normalized).length > 0 ? normalized : fallbackMap;
+        normalized[OWNER_EMAIL] = { ...INITIAL_ROLES[OWNER_EMAIL] };
+        return normalized;
       } catch (e) {
         return fallbackMap;
       }
@@ -557,25 +561,6 @@
     // =========================================================================
     // 7. 資料讀取與儲存（本機）
     // =========================================================================
-    async function resolveAccountRole(inputAccount) {
-      const candidates = [inputAccount];
-      if (inputAccount.includes("@")) {
-        const prefix = normalizeAccount(inputAccount.split("@")[0]);
-        if (prefix && !candidates.includes(prefix)) {
-          candidates.push(prefix);
-        }
-      }
-
-
-      const localRoles = getLocalRoles();
-      for (const key of candidates) {
-        if (localRoles[key]) {
-          return { key, data: localRoles[key] };
-        }
-      }
-      return null;
-    }
-
     async function loadAllData() {
 
       state.articles = getLocalArticles();
@@ -756,14 +741,25 @@
     // 8. 權限檢查與「至少保留一位 Editor」防呆
     // =========================================================================
     function countEditors() {
-      return Object.values(state.roles).filter((r) => r.role === "editor").length;
+      return Object.values(state.roles).filter((r) => r.role === "editor" && isFullEmail(r.key)).length;
     }
 
     async function upsertUserRole(emailRaw, newRole) {
       hideSettingsWarning();
       if (!isEditor()) return;
       const accountKey = normalizeAccount(emailRaw);
-      if (!accountKey) return;
+      if (!isFullEmail(accountKey)) {
+        showSettingsWarning("請使用完整的 Google 電子郵件地址，不接受舊工作帳號。");
+        return;
+      }
+      if (accountKey === OWNER_EMAIL) {
+        showSettingsWarning("網站建立者的權限固定為 Editor。");
+        return;
+      }
+      if (accountKey === state.userEmail && newRole !== "editor") {
+        showSettingsWarning("不可降級目前登入的帳號。");
+        return;
+      }
 
       const currentEntry = state.roles[accountKey];
       if (currentEntry?.role === "editor" && newRole !== "editor" && countEditors() <= 1) {
@@ -791,8 +787,12 @@
       const accountKey = normalizeAccount(emailRaw);
       const target = state.roles[accountKey];
       if (!target) return;
+      if (accountKey === OWNER_EMAIL || accountKey === state.userEmail) {
+        showSettingsWarning("不可移除網站建立者或目前登入帳號。");
+        return;
+      }
 
-      if (target.role === "editor" && countEditors() <= 1) {
+      if (target.role === "editor" && isFullEmail(target.key) && countEditors() <= 1) {
         showSettingsWarning("系統至少需保留一位可編輯人員（Editor），無法移除最後一位 Editor。");
         return;
       }
@@ -808,58 +808,195 @@
     // =========================================================================
     // 9. 登入與登出流程
     // =========================================================================
-    async function enterAuthenticatedSession(accountKey, role, isCreator = false) {
-      state.userEmail = accountKey;
-      state.userRole = role;
+    let firebaseAuth = null;
+    let authSDK = null;
+    let googleProvider = null;
+    let authReady = false;
+    let authBusy = false;
+    let authChecking = true;
+    let authEpoch = 0;
+
+    function refreshAuthButton() {
+      el.btnLogin.disabled = !authReady || authBusy || authChecking;
+    }
+
+    function clearAuthSession() {
+      state.userEmail = null;
+      state.userRole = null;
+      state.articles = [];
+      state.roles = {};
+      state.selectedArticleId = null;
+      state.selectedCategory = "ALL";
+      state.selectedTag = null;
+      state.searchQuery = "";
+      state.currentPage = "category";
+      state.editingArticleId = null;
+      state.originalEditingTitle = "";
+      el.searchInput.value = "";
+      resetBackupReview();
+      backupUI.File.value = "";
+      backupUI.Roles.checked = false;
+      backupStatus();
+      el.appLayout.classList.add("hidden");
+      el.loggedInNav.classList.add("hidden");
+      el.roleBadge.classList.add("hidden");
+      el.currentUserEmail.textContent = "";
+      el.loginScreen.classList.remove("hidden");
+    }
+
+    function showVerifiedSession(account, roleData) {
+      state.userEmail = account;
+      state.userRole = roleData.role;
       hideLoginError();
-
-      await loadAllData();
-
       el.loginScreen.classList.add("hidden");
       el.appLayout.classList.remove("hidden");
       el.loggedInNav.classList.remove("hidden");
-      el.currentUserEmail.textContent = state.userEmail;
-
-      const badgeLabel = isCreator ? "網站建立者 (Editor)" : "可編輯人員 (Editor)";
-      el.roleBadge.textContent = role === "editor" ? badgeLabel : "只能觀看 (Viewer)";
-      el.roleBadge.className = "badge " + role;
-      el.roleBadge.classList.remove("hidden");
-
+      el.currentUserEmail.textContent = account;
+      el.roleBadge.textContent = roleData.role === "editor"
+        ? (roleData.isCreator ? "網站建立者 (Editor)" : "可編輯人員 (Editor)")
+        : "只能觀看 (Viewer)";
+      el.roleBadge.className = "badge " + roleData.role;
       el.btnNewArticle.classList.toggle("hidden", !isEditor());
       el.btnSettingsView.classList.remove("hidden");
       el.btnEditArticle.classList.toggle("hidden", !isEditor());
       el.btnDeleteArticle.classList.toggle("hidden", !isEditor());
-
       state.currentPage = "category";
       renderAll();
     }
 
-    async function handleAccountLogin(e) {
-      e.preventDefault();
-      hideLoginError();
+    function authErrorMessage(err) {
+      const messages = {
+        "auth/unauthorized-domain": "此網站尚未加入 Firebase Authentication 的已授權網域。",
+        "auth/operation-not-allowed": "Firebase Authentication 尚未啟用 Google 登入。",
+        "auth/invalid-api-key": "Firebase 網頁設定的 API Key 無效，請確認專案設定。",
+        "auth/api-key-not-valid.-please-pass-a-valid-api-key.": "Firebase 網頁設定的 API Key 無效。",
+        "auth/popup-blocked": "登入視窗遭瀏覽器封鎖，請允許彈出視窗後重試。",
+        "auth/popup-closed-by-user": "已關閉 Google 登入視窗。",
+        "auth/cancelled-popup-request": "Google 登入視窗已取消，請再試一次。",
+        "auth/network-request-failed": "無法連線至 Firebase Authentication，請確認網路。",
+        "auth/account-exists-with-different-credential": "此信箱已使用其他登入方式註冊，請至 Firebase 確認帳號設定。",
+        "auth/operation-not-supported-in-this-environment": "請使用 HTTPS 網站或已授權的 localhost，不要直接開啟 HTML 檔案。"
+      };
+      return messages[err?.code] || "Google 登入未完成，請重試。" + (err?.code ? "（" + err.code + "）" : "");
+    }
 
+    async function rejectVerifiedSession(message, epoch) {
+      if (epoch !== authEpoch) return;
+      clearAuthSession();
+      showLoginError(message);
       try {
-        const inputAccount = normalizeAccount(el.loginAccountInput.value);
-        if (!inputAccount) {
-          showLoginError("請輸入工作帳號。");
-          return;
-        }
-
-        const matched = await resolveAccountRole(inputAccount);
-        if (!matched) {
-          showLoginError(`帳號 ${inputAccount} 尚未登錄於允許名單中，無法進入系統。`);
-          return;
-        }
-
-        const roleData = matched.data || {};
-        if (roleData.role !== "editor" && roleData.role !== "viewer") {
-          showLoginError("帳號權限設定異常，請聯繫管理員。");
-          return;
-        }
-
-        await enterAuthenticatedSession(matched.key, roleData.role, Boolean(roleData.isCreator));
+        await authSDK.signOut(firebaseAuth);
       } catch (err) {
-        showLoginError("登入時發生錯誤，請重新整理頁面後再試一次。");
+        showLoginError(message + " 登出未完成，請重新整理。");
+      }
+    }
+
+    async function onFirebaseAuthChanged(user) {
+      const epoch = ++authEpoch;
+      authReady = true;
+      authChecking = true;
+      refreshAuthButton();
+      clearAuthSession();
+      try {
+        if (!user) {
+          el.authStatus.textContent = "請使用已獲授權的 Google 帳號登入。";
+          return;
+        }
+        el.authStatus.textContent = "正在驗證 Google 帳號…";
+        // 使用 Firebase 已簽發的登入資訊；禁止非 Google provider 或未驗證信箱。
+        const result = await authSDK.getIdTokenResult(user, true);
+        if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
+        const account = normalizeAccount(user.email || "");
+        if (result.signInProvider !== "google.com" || result.claims.email_verified !== true ||
+            !user.emailVerified || normalizeAccount(result.claims.email || "") !== account || !isFullEmail(account)) {
+          await rejectVerifiedSession("請使用已驗證電子郵件的 Google 帳號登入。", epoch);
+          return;
+        }
+        const roleData = getLocalRoles()[account];
+        if (!roleData || !["editor", "viewer"].includes(roleData.role)) {
+          await rejectVerifiedSession("此 Google 帳號尚未加入本機人員權限名單，請聯繫管理員。", epoch);
+          return;
+        }
+        await loadAllData();
+        if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
+        showVerifiedSession(account, roleData);
+        el.authStatus.textContent = "";
+      } catch (err) {
+        await rejectVerifiedSession(authErrorMessage(err), epoch);
+      } finally {
+        if (epoch === authEpoch) {
+          authChecking = false;
+          refreshAuthButton();
+        }
+      }
+    }
+
+    async function handleGoogleLogin() {
+      if (!authReady || authChecking || authBusy) return;
+      authBusy = true;
+      refreshAuthButton();
+      hideLoginError();
+      el.authStatus.textContent = "正在開啟 Google 帳號選擇視窗…";
+      try {
+        await authSDK.signInWithPopup(firebaseAuth, googleProvider);
+        // 只由 onAuthStateChanged 驗證並顯示資料庫。
+      } catch (err) {
+        showLoginError(authErrorMessage(err));
+        el.authStatus.textContent = "請使用已獲授權的 Google 帳號登入。";
+      } finally {
+        authBusy = false;
+        refreshAuthButton();
+      }
+    }
+
+    async function handleGoogleLogout() {
+      if (!firebaseAuth || authBusy) return;
+      authBusy = true;
+      ++authEpoch;
+      clearAuthSession();
+      refreshAuthButton();
+      try {
+        await authSDK.signOut(firebaseAuth);
+        hideLoginError();
+      } catch (err) {
+        showLoginError("Firebase 登出失敗，請重新整理後再試。");
+      } finally {
+        authBusy = false;
+        refreshAuthButton();
+      }
+    }
+
+    async function initializeGoogleAuth() {
+      if (!["https:", "http:"].includes(location.protocol)) {
+        el.authStatus.textContent = "請透過 HTTPS 網站或 localhost 開啟，Google 登入不支援直接開啟 HTML 檔。";
+        return;
+      }
+      // 動態載入：SDK 或網路失敗時仍可顯示原站版面、切換主題並提示原因。
+      try {
+        const [appSDK, authentication] = await Promise.all([
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js")
+        ]);
+        authSDK = authentication;
+        firebaseAuth = authSDK.getAuth(appSDK.initializeApp(FIREBASE_CONFIG));
+        await authSDK.setPersistence(firebaseAuth, authSDK.browserSessionPersistence);
+        googleProvider = new authSDK.GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: "select_account" });
+        authSDK.onAuthStateChanged(firebaseAuth, onFirebaseAuthChanged, (err) => {
+          ++authEpoch;
+          authReady = false;
+          authChecking = false;
+          clearAuthSession();
+          showLoginError(authErrorMessage(err));
+          el.authStatus.textContent = "登入服務無法使用，請重新整理。";
+          refreshAuthButton();
+        });
+      } catch (err) {
+        authReady = false;
+        authChecking = false;
+        refreshAuthButton();
+        showLoginError(err?.code ? authErrorMessage(err) : "無法載入 Firebase 登入服務，請檢查網路後重新整理。");
+        el.authStatus.textContent = "登入服務未就緒。";
       }
     }
 
@@ -1172,19 +1309,21 @@
 
       entries.forEach((entry) => {
         const tr = document.createElement("tr");
-        const isLastEditor = entry.role === "editor" && totalEditors <= 1;
+        const isLastEditor = entry.role === "editor" && isFullEmail(entry.account) && totalEditors <= 1;
+        const locked = entry.account === OWNER_EMAIL || entry.account === state.userEmail;
 
         const selectEl = document.createElement("select");
         selectEl.innerHTML = `
           <option value="editor" ${entry.role === "editor" ? "selected" : ""}>可編輯 (Editor)</option>
           <option value="viewer" ${entry.role === "viewer" ? "selected" : ""}>只能觀看 (Viewer)</option>
         `;
+        selectEl.disabled = locked || !isFullEmail(entry.account);
         selectEl.addEventListener("change", () => upsertUserRole(entry.account, selectEl.value));
 
         const delBtn = document.createElement("button");
         delBtn.className = "danger";
         delBtn.textContent = "移除";
-        delBtn.disabled = isLastEditor;
+        delBtn.disabled = isLastEditor || locked;
         delBtn.addEventListener("click", () => removeUserRole(entry.account));
 
         const roleText = entry.role === "editor"
@@ -1192,7 +1331,7 @@
           : "Viewer";
 
         tr.innerHTML = `
-          <td>${escapeHtml(entry.account)}</td>
+          <td>${escapeHtml(entry.account)}${isFullEmail(entry.account) ? "" : "（舊帳號，不能登入）"}</td>
           <td><span class="badge ${entry.role}">${roleText}</span></td>
           <td class="cell-switch"></td>
           <td class="cell-del"></td>
@@ -1464,7 +1603,7 @@
       if (restoreRoles) {
         const creator = current.roles.find(item => item.key === account && item.isCreator);
         if (!creator) throw new Error("目前帳號不是網站建立者。");
-        roles = [{...creator, role: "editor"}, ...roles.filter(item => item.key !== account)
+        roles = [{...creator, role: "editor"}, ...roles.filter(item => item.key !== account && item.key !== "ame95g")
           .map(item => ({...item, isCreator: false}))];
       }
       const next = validateBackupData({ articles, categories, roles });
@@ -1638,21 +1777,8 @@
         alert("本機資料儲存失敗，請檢查瀏覽器儲存空間與設定後再試。");
       }
     });
-    el.loginForm.addEventListener("submit", handleAccountLogin);
-
-    el.btnLogout.addEventListener("click", () => {
-      state.userEmail = null;
-      state.userRole = null;
-      resetBackupReview();
-      backupUI.File.value = "";
-      backupUI.Roles.checked = false;
-      backupStatus();
-      el.loginAccountInput.value = "";
-      el.appLayout.classList.add("hidden");
-      el.loggedInNav.classList.add("hidden");
-      el.roleBadge.classList.add("hidden");
-      el.loginScreen.classList.remove("hidden");
-    });
+    el.btnLogin.addEventListener("click", handleGoogleLogin);
+    el.btnLogout.addEventListener("click", handleGoogleLogout);
 
     el.btnWikiView.addEventListener("click", () => {
       state.currentPage = "category";
@@ -1734,30 +1860,7 @@
       state.searchQuery = e.target.value;
       renderAll();
     });
+    initializeGoogleAuth();
   </script>
-
-  <script type="module">
-  // Import the functions you need from the SDKs you need
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
-  // TODO: Add SDKs for Firebase products that you want to use
-  // https://firebase.google.com/docs/web/setup#available-libraries
-
-  // Your web app's Firebase configuration
-  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-  const firebaseConfig = {
-    apiKey: "AIzaSyBxqlhq3o7-tHxglZGVNktnWWDhE7KC0W8",
-    authDomain: "amedatabase-11067.firebaseapp.com",
-    projectId: "amedatabase-11067",
-    storageBucket: "amedatabase-11067.firebasestorage.app",
-    messagingSenderId: "105412924765",
-    appId: "1:105412924765:web:bf3a47923dd3b2b831c4b4",
-    measurementId: "G-VL8VZVNPFP"
-  };
-
-  // Initialize Firebase
-  const app = initializeApp(firebaseConfig);
-  const analytics = getAnalytics(app);
-</script>
 </body>
 </html>

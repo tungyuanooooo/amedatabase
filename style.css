@@ -169,8 +169,8 @@ code {
   font-size: 0.86em;
 }
 
-/* 登入畫面 */
-.login-wrap {
+/* Google 第三方登入 */
+.auth-panel {
   max-width: 440px;
   margin: 84px auto;
   padding: 28px;
@@ -180,26 +180,26 @@ code {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
 }
 
-.login-wrap h1 {
+.auth-panel h1 {
   margin: 0 0 16px;
   font-size: 1.35rem;
 }
 
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.login-input {
+button.google-signin {
   width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-family: inherit;
-  font-size: 0.95rem;
+  min-height: 44px;
   background: var(--surface);
+  border-color: var(--border);
   color: var(--text);
+  font-weight: 600;
+}
+button.google-signin:hover:not(:disabled) {
+  background: var(--surface-alt);
+}
+.auth-status {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
 }
 
 .alert {
@@ -659,7 +659,7 @@ th {
 #backupStatus { overflow-wrap: anywhere; }
 
 /* 深色模式專用：保留紫色品牌識別，改善閱讀及互動狀態的層次。 */
-body.dark-mode .login-wrap {
+body.dark-mode .auth-panel {
   box-shadow: none;
 }
 
@@ -710,7 +710,6 @@ body.dark-mode .wiki-link.missing {
   color: var(--danger);
 }
 
-body.dark-mode .login-input,
 body.dark-mode .search-input,
 body.dark-mode .field input,
 body.dark-mode .field select,
