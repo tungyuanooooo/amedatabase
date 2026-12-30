@@ -33,6 +33,7 @@
     <button id="btnLogin" type="button" class="google-signin" disabled>
       使用 Google 帳號登入
     </button>
+    <button id="btnSwitchGoogle" class="google-signin hidden" type="button" disabled>登出／切換 Google 帳號</button>
     <p id="authStatus" class="auth-status" role="status" aria-live="polite">正在載入登入服務…</p>
     <noscript><p>請啟用 JavaScript 後重新整理頁面。</p></noscript>
   </section>
@@ -141,7 +142,7 @@
         <div class="settings-block editor-only-settings">
           <h2 class="section-heading">人員權限管理</h2>
           <p class="section-desc">
-            可編輯人員（<code>editor</code>）可在此切換他人權限。請使用完整 Google 電子郵件；權限與資料皆會同步至 Firebase Cloud Firestore。
+            網站建立者可在此管理人員權限。請使用完整 Google 電子郵件；權限與資料皆會同步至 Firebase Cloud Firestore。
           </p>
           <div id="settingsAlert" class="alert warn hidden"></div>
 
@@ -343,6 +344,7 @@
       btnSettingsView: document.getElementById("btnSettingsView"),
       btnLogout: document.getElementById("btnLogout"),
       btnLogin: document.getElementById("btnLogin"),
+      btnSwitchGoogle: document.getElementById("btnSwitchGoogle"),
       searchInput: document.getElementById("searchInput"),
       categoryList: document.getElementById("categoryList"),
       tagCloud: document.getElementById("tagCloud"),
@@ -454,81 +456,6 @@
       return typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
     }
 
-    function buildDefaultRolesMap() {
-      return { [OWNER_EMAIL]: { ...INITIAL_ROLES[OWNER_EMAIL] } };
-    }
-
-    function getLocalRoles() {
-      const fallbackMap = buildDefaultRolesMap();
-      try {
-        const saved = localStorage.getItem(STORAGE_KEYS.roles);
-        if (!saved) {
-          localStorage.setItem(STORAGE_KEYS.roles, JSON.stringify(fallbackMap));
-          return fallbackMap;
-        }
-        const parsed = JSON.parse(saved);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallbackMap;
-        const normalized = Object.create(null);
-        for (const [k, v] of Object.entries(parsed)) {
-          if (!v || typeof v !== "object") continue;
-          const cleanKey = normalizeAccount(v.account || v.email || k || "");
-          if (!cleanKey || Object.prototype.hasOwnProperty.call(Object.prototype, cleanKey)) continue;
-          // 舊版工作帳號保留於名單，但不接受前綴比對，也不猜測信箱網域。
-          if (cleanKey === "ame95g") continue; // 已知的建立者信箱由固定設定接管。
-          normalized[cleanKey] = {
-            key: cleanKey,
-            account: cleanKey,
-            role: v.role === "editor" ? "editor" : "viewer",
-            isCreator: false
-          };
-        }
-        normalized[OWNER_EMAIL] = { ...INITIAL_ROLES[OWNER_EMAIL] };
-        return normalized;
-      } catch (e) {
-        return fallbackMap;
-      }
-    }
-
-    function saveLocalRoles(rolesObj) {
-      localStorage.setItem(STORAGE_KEYS.roles, JSON.stringify(rolesObj));
-    }
-
-    function getLocalArticles() {
-      try {
-        const saved = localStorage.getItem(STORAGE_KEYS.articles);
-        if (!saved) return [];
-        const parsed = JSON.parse(saved);
-        return Array.isArray(parsed) ? parsed : [];
-      } catch (e) {
-        return [];
-      }
-    }
-
-    function saveLocalArticles(articlesArr) {
-      localStorage.setItem(STORAGE_KEYS.articles, JSON.stringify(articlesArr));
-    }
-
-    function getLocalCategories() {
-      try {
-        const saved = localStorage.getItem(STORAGE_KEYS.categories);
-        if (!saved) {
-          localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES));
-          return [...DEFAULT_CATEGORIES];
-        }
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((c) => String(c).trim()).filter(Boolean);
-        }
-        return [...DEFAULT_CATEGORIES];
-      } catch (e) {
-        return [...DEFAULT_CATEGORIES];
-      }
-    }
-
-    function saveLocalCategories(catArr) {
-      localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(catArr));
-    }
-
     function mergeCategoriesWithArticles(baseCategories, articlesList) {
       const set = new Set(baseCategories.map((c) => c.trim()).filter(Boolean));
       articlesList.forEach((a) => {
@@ -559,29 +486,57 @@
     }
 
     // =========================================================================
-    // 7. 資料讀取與儲存（Cloud Firestore；以 email 為 users 文件 ID）
+    // 7. 資料讀取與儲存（Cloud Firestore；與既有安全規則一致）
     // =========================================================================
     function isFirestoreReady() {
       return Boolean(firestoreDB && fsSDK);
     }
 
-    async function fetchRolesFromFirestore() {
-      const snap = await fsSDK.getDocs(fsSDK.collection(firestoreDB, "users"));
-      const map = Object.create(null);
-      snap.forEach((docSnap) => {
-        const d = docSnap.data() || {};
-        const key = normalizeAccount(d.account || d.email || docSnap.id);
-        if (!isFullEmail(key)) return;
-        map[key] = {
-          key,
-          account: key,
-          role: d.role === "editor" ? "editor" : "viewer",
-          isCreator: Boolean(d.isCreator || key === OWNER_EMAIL)
-        };
-      });
-      if (!map[OWNER_EMAIL]) {
-        map[OWNER_EMAIL] = { ...INITIAL_ROLES[OWNER_EMAIL] };
+    function requireFirestore() {
+      if (!isFirestoreReady()) throw Object.assign(new Error("Firestore 尚未連線。"), {code: "unavailable"});
+    }
+
+    function roleRef(account) {
+      requireFirestore();
+      return fsSDK.doc(firestoreDB, "user_roles", account);
+    }
+
+    function categoryRef() {
+      requireFirestore();
+      return fsSDK.doc(firestoreDB, "app_settings", "categories");
+    }
+
+    function readRoleRecord(docSnap, account) {
+      if (!docSnap.exists()) return null;
+      const d = docSnap.data() || {};
+      if (d.key !== account || d.account !== account || !["editor", "viewer"].includes(d.role) ||
+          d.isCreator !== (account === OWNER_EMAIL) || (account === OWNER_EMAIL && d.role !== "editor")) return null;
+      return { key: account, account, role: d.role, isCreator: d.isCreator };
+    }
+
+    async function resolveCloudRole(account) {
+      const ref = roleRef(account);
+      let snap = await fsSDK.getDoc(ref);
+      let role = readRoleRecord(snap, account);
+      // Only the verified owner can bootstrap/repair this document under the existing rules.
+      if (account === OWNER_EMAIL && !role) {
+        await fsSDK.setDoc(ref, {...INITIAL_ROLES[OWNER_EMAIL]});
+        snap = await fsSDK.getDoc(ref);
+        role = readRoleRecord(snap, account);
       }
+      return role;
+    }
+
+    async function fetchRolesFromFirestore() {
+      requireFirestore();
+      const snap = await fsSDK.getDocs(fsSDK.collection(firestoreDB, "user_roles"));
+      const map = Object.create(null);
+      snap.forEach(docSnap => {
+        const key = docSnap.id;
+        if (!isFullEmail(key) || key !== normalizeAccount(key)) return;
+        const role = readRoleRecord(docSnap, key);
+        if (role) map[key] = role;
+      });
       return map;
     }
 
@@ -597,7 +552,8 @@
           tags: Array.isArray(d.tags) ? d.tags : [],
           content: typeof d.content === "string" ? d.content : "",
           updatedBy: typeof d.updatedBy === "string" ? d.updatedBy : "",
-          updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : ""
+          updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : "",
+          ...(d.serverUpdatedAt && Number.isInteger(d.serverUpdatedAt.seconds) ? {serverUpdatedAt: {seconds: d.serverUpdatedAt.seconds, nanoseconds: d.serverUpdatedAt.nanoseconds}} : {})
         });
       });
       list.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
@@ -605,50 +561,49 @@
     }
 
     async function fetchCategoriesFromFirestore() {
-      const ref = fsSDK.doc(firestoreDB, "categories", "default");
-      const snap = await fsSDK.getDoc(ref);
-      if (snap.exists()) {
-        const list = snap.data()?.list;
-        if (Array.isArray(list) && list.length > 0) {
-          return list.map((c) => String(c).trim()).filter(Boolean);
-        }
+      const snap = await fsSDK.getDoc(categoryRef());
+      if (!snap.exists()) return [...DEFAULT_CATEGORIES];
+      const items = snap.data()?.items;
+      if (!Array.isArray(items) || items.length === 0 || items.some(c => typeof c !== "string")) {
+        throw new Error("雲端分類資料格式錯誤，未使用預設值覆蓋。");
       }
-      return [...DEFAULT_CATEGORIES];
+      return items.slice();
+    }
+
+    function categoryRecord(items) {
+      return { items, updatedAt: fsSDK.serverTimestamp() };
     }
 
     async function persistCategoriesToFirestore(cleanList) {
-      await fsSDK.setDoc(fsSDK.doc(firestoreDB, "categories", "default"), { list: cleanList });
+      await fsSDK.setDoc(categoryRef(), categoryRecord(cleanList));
     }
-    async function loadAllData() {
-      if (isFirestoreReady()) {
-        const [articles, roles, baseCategories] = await Promise.all([
-          fetchArticlesFromFirestore(),
-          fetchRolesFromFirestore(),
-          fetchCategoriesFromFirestore()
-        ]);
-        state.articles = articles;
-        state.roles = roles;
-        state.categories = mergeCategoriesWithArticles(baseCategories, articles);
-      } else {
-        state.articles = getLocalArticles();
-        state.roles = getLocalRoles();
-        state.categories = mergeCategoriesWithArticles(getLocalCategories(), state.articles);
+
+    async function loadAllData(roleData = null, account = state.userEmail) {
+      requireFirestore();
+      const epoch = authEpoch;
+      const role = roleData || await resolveCloudRole(account);
+      if (!role) throw Object.assign(new Error("帳號已無雲端權限。"), {code:"permission-denied"});
+      const [articles, roles, baseCategories] = await Promise.all([
+        fetchArticlesFromFirestore(),
+        role.role === "editor" ? fetchRolesFromFirestore() : Promise.resolve({[account]: role}),
+        fetchCategoriesFromFirestore()
+      ]);
+      if (epoch !== authEpoch) throw new Error("登入狀態已變更，請重新操作。");
+      if (role.role === "editor" && roles[account]?.role !== "editor") {
+        throw Object.assign(new Error("帳號角色已變更，請重新登入。"), {code:"permission-denied"});
       }
-      if (!state.selectedArticleId && state.articles.length > 0) {
-        state.selectedArticleId = state.articles[0].id;
-      }
+      state.articles = articles;
+      state.roles = roles;
+      state.categories = mergeCategoriesWithArticles(baseCategories, articles);
+      if (state.userEmail === account) state.userRole = role.role;
+      if (!state.selectedArticleId && state.articles.length > 0) state.selectedArticleId = state.articles[0].id;
     }
 
     async function persistCategories(nextCategories) {
-      const cleanList = [...new Set(nextCategories.map((c) => c.trim()).filter(Boolean))];
+      const cleanList = [...new Set(nextCategories.map(c => c.trim()).filter(Boolean))];
+      await persistCategoriesToFirestore(cleanList);
       state.categories = cleanList;
-      if (isFirestoreReady()) {
-        await persistCategoriesToFirestore(cleanList);
-      } else {
-        saveLocalCategories(cleanList);
-      }
     }
-
     async function addCategory(rawName) {
       hideCategoryWarning();
       if (!isEditor()) return;
@@ -675,38 +630,18 @@
         return;
       }
 
-      const nextCategories = state.categories.map((c) => (c === oldName ? newName : c));
-      await persistCategories(nextCategories);
-
+      const nextCategories = state.categories.map(c => c === oldName ? newName : c);
       const todayStr = new Date().toISOString().slice(0, 10);
-      const affectedArticles = state.articles.filter((a) => a.category === oldName);
-
-      if (isFirestoreReady() && affectedArticles.length > 0) {
-        const batch = fsSDK.writeBatch(firestoreDB);
-        for (const art of affectedArticles) {
-          batch.update(fsSDK.doc(firestoreDB, "articles", art.id), {
-            category: newName,
-            updatedBy: state.userEmail,
-            updatedAt: todayStr
-          });
-        }
-        await batch.commit();
-      } else {
-        for (const art of affectedArticles) {
-          const updatedArt = {
-            ...art,
-            category: newName,
-            updatedBy: state.userEmail,
-            updatedAt: todayStr
-          };
-          const localList = getLocalArticles();
-          const idx = localList.findIndex((x) => x.id === art.id);
-          if (idx >= 0) {
-            localList[idx] = updatedArt;
-            saveLocalArticles(localList);
-          }
-        }
+      const affectedArticles = state.articles.filter(a => a.category === oldName);
+      if (affectedArticles.length >= 450) throw new Error("異動數量過多，請先分批調整條目。");
+      const batch = fsSDK.writeBatch(firestoreDB);
+      batch.set(categoryRef(), categoryRecord(nextCategories));
+      for (const art of affectedArticles) {
+        batch.update(fsSDK.doc(firestoreDB, "articles", art.id), {
+          category: newName, updatedBy: state.userEmail, updatedAt: todayStr
+        });
       }
+      await batch.commit();
 
       if (state.selectedCategory === oldName) {
         state.selectedCategory = newName;
@@ -741,99 +676,38 @@
       renderAll();
     }
 
-    async function syncLinkedArticlesOnTitleChange(targetId, oldTitle, newTitle, todayStr) {
-      const cleanOld = (oldTitle || "").trim();
-      const cleanNew = (newTitle || "").trim();
-      if (!cleanOld || !cleanNew || cleanOld.toLowerCase() === cleanNew.toLowerCase()) {
-        return;
-      }
-
-      const affected = state.articles.filter(
-        (a) => a.id !== targetId && typeof a.content === "string" && a.content.includes("[[")
-      );
-
-      if (isFirestoreReady()) {
-        const batch = fsSDK.writeBatch(firestoreDB);
-        let changed = 0;
-        for (const item of affected) {
-          const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
-          if (updatedContent !== item.content) {
-            batch.update(fsSDK.doc(firestoreDB, "articles", item.id), {
-              content: updatedContent,
-              updatedBy: state.userEmail,
-              updatedAt: todayStr
-            });
-            changed++;
-          }
-        }
-        if (changed > 0) await batch.commit();
-      } else {
-        for (const item of affected) {
-          const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
-          if (updatedContent !== item.content) {
-            const nextItem = {
-              ...item,
-              content: updatedContent,
-              updatedBy: state.userEmail,
-              updatedAt: todayStr
-            };
-            const localList = getLocalArticles();
-            const idx = localList.findIndex((x) => x.id === item.id);
-            if (idx >= 0) {
-              localList[idx] = nextItem;
-              saveLocalArticles(localList);
-            }
-          }
-        }
-      }
-    }
-
     async function saveArticleToStore(articleData, existingId = null, oldTitle = "") {
-      const slugId =
-        existingId ||
-        articleData.title
-          .trim()
-          .toLowerCase()
-          .replace(/\s+/g, "-")
-          .replace(/[^\w\u4e00-\u9fa5-]/g, "") +
-          "-" +
-          Date.now().toString().slice(-4);
-
+      requireFirestore();
+      if (!isEditor()) return;
+      const ref = existingId ? fsSDK.doc(firestoreDB, "articles", existingId)
+        : fsSDK.doc(fsSDK.collection(firestoreDB, "articles"));
       const todayStr = new Date().toISOString().slice(0, 10);
-      const record = {
-        ...articleData,
-        updatedBy: state.userEmail,
-        updatedAt: todayStr
-      };
-
-
-      if (isFirestoreReady()) {
-        await fsSDK.setDoc(fsSDK.doc(firestoreDB, "articles", slugId), record);
-      } else {
-        const currentList = getLocalArticles();
-        const idx = currentList.findIndex((a) => a.id === slugId);
-        if (idx >= 0) {
-          currentList[idx] = { id: slugId, ...record };
-        } else {
-          currentList.unshift({ id: slugId, ...record });
+      const record = {...articleData, updatedBy: state.userEmail, updatedAt: todayStr};
+      const batch = fsSDK.writeBatch(firestoreDB);
+      batch.set(ref, record);
+      let count = 1;
+      if (oldTitle && oldTitle.trim().toLowerCase() !== articleData.title.trim().toLowerCase()) {
+        for (const item of state.articles) {
+          if (item.id === ref.id || typeof item.content !== "string") continue;
+          const content = rewriteWikiLinksInContent(item.content, oldTitle, articleData.title);
+          if (content === item.content) continue;
+          batch.update(fsSDK.doc(firestoreDB, "articles", item.id), {
+            content, updatedBy: state.userEmail, updatedAt: todayStr
+          });
+          if (++count >= 450) throw new Error("連動條目過多，請先分批調整。");
         }
-        saveLocalArticles(currentList);
-        state.articles = currentList;
       }
-      await syncLinkedArticlesOnTitleChange(slugId, oldTitle, articleData.title, todayStr);
+      await batch.commit();
       await loadAllData();
-      state.selectedArticleId = slugId;
+      state.selectedArticleId = ref.id;
       state.currentPage = "view";
       renderAll();
     }
 
     async function deleteArticleFromStore(articleId) {
-      if (isFirestoreReady()) {
-        await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "articles", articleId));
-      } else {
-        const nextList = getLocalArticles().filter((a) => a.id !== articleId);
-        saveLocalArticles(nextList);
-      }
+      requireFirestore();
+      if (!isEditor()) return;
+      await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "articles", articleId));
       await loadAllData();
       state.selectedArticleId = state.articles[0]?.id || null;
       state.currentPage = "category";
@@ -849,7 +723,7 @@
 
     async function upsertUserRole(emailRaw, newRole) {
       hideSettingsWarning();
-      if (!isEditor()) return;
+      if (!isOwner()) return;
       const accountKey = normalizeAccount(emailRaw);
       if (!isFullEmail(accountKey)) {
         showSettingsWarning("請使用完整的 Google 電子郵件地址，不接受舊工作帳號。");
@@ -879,12 +753,7 @@
 
 
       try {
-        if (isFirestoreReady()) {
-          await fsSDK.setDoc(fsSDK.doc(firestoreDB, "users", accountKey), payload, { merge: true });
-        } else {
-          const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
-          saveLocalRoles(nextRoles);
-        }
+        await fsSDK.setDoc(roleRef(accountKey), payload);
         await loadAllData();
         renderAll();
       } catch (err) {
@@ -894,7 +763,7 @@
 
     async function removeUserRole(emailRaw) {
       hideSettingsWarning();
-      if (!isEditor()) return;
+      if (!isOwner()) return;
       const accountKey = normalizeAccount(emailRaw);
       const target = state.roles[accountKey];
       if (!target) return;
@@ -910,13 +779,7 @@
 
 
       try {
-        if (isFirestoreReady()) {
-          await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "users", accountKey));
-        } else {
-          const nextRoles = { ...getLocalRoles() };
-          delete nextRoles[accountKey];
-          saveLocalRoles(nextRoles);
-        }
+        await fsSDK.deleteDoc(roleRef(accountKey));
         await loadAllData();
         renderAll();
       } catch (err) {
@@ -927,7 +790,10 @@
     // =========================================================================
     // 9. 登入與登出流程
     // =========================================================================
+    let firebaseApp = null;
     let firebaseAuth = null;
+    let cloudLoadPromise = null;
+    let cloudRetry = false;
     let authSDK = null;
     let googleProvider = null;
     let firestoreDB = null;
@@ -939,6 +805,9 @@
 
     function refreshAuthButton() {
       el.btnLogin.disabled = !authReady || authBusy || authChecking;
+      el.btnLogin.textContent = cloudRetry ? "重試 Firestore 連線" : "使用 Google 帳號登入";
+      el.btnSwitchGoogle.classList.toggle("hidden", !cloudRetry);
+      el.btnSwitchGoogle.disabled = authBusy || authChecking;
     }
 
     function clearAuthSession() {
@@ -1001,11 +870,12 @@
         "permission-denied": "Firestore 安全規則拒絕存取（permission-denied），請確認主控台規則已發布且帳號在名單內。",
         "failed-precondition": "Firestore 查詢條件或資料庫設定尚未就緒（failed-precondition），請檢查主控台。"
       };
-      return messages[err?.code] || "Google 登入未完成，請重試。" + (err?.code ? "（" + err.code + "）" : "");
+      return messages[err?.code] || (err?.code ? "操作未完成（" + err.code + "）。" : (err?.message || "操作未完成，請重試。"));
     }
 
     async function rejectVerifiedSession(message, epoch) {
       if (epoch !== authEpoch) return;
+      cloudRetry = false;
       clearAuthSession();
       showLoginError(message);
       try {
@@ -1015,20 +885,39 @@
       }
     }
 
+    async function ensureFirestoreReady() {
+      if (isFirestoreReady()) return;
+      if (!cloudLoadPromise) {
+        cloudLoadPromise = (async () => {
+          // Lite issues ordinary REST requests; no streaming WebChannel or offline cache.
+          fsSDK = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-lite.js");
+          firestoreDB = fsSDK.getFirestore(firebaseApp);
+        })().catch(err => {
+          fsSDK = null;
+          firestoreDB = null;
+          cloudLoadPromise = null;
+          throw err;
+        });
+      }
+      await cloudLoadPromise;
+    }
+
     async function onFirebaseAuthChanged(user) {
       const epoch = ++authEpoch;
       authReady = true;
       authChecking = true;
+      cloudRetry = false;
       refreshAuthButton();
       clearAuthSession();
+      let googleVerified = false;
+      let cloudStage = "";
       try {
         if (!user) {
           el.authStatus.textContent = "請使用已獲授權的 Google 帳號登入。";
           return;
         }
         el.authStatus.textContent = "正在驗證 Google 帳號…";
-        // 使用 Firebase 已簽發的登入資訊；禁止非 Google provider 或未驗證信箱。
-        const result = await authSDK.getIdTokenResult(user, true);
+        const result = await authSDK.getIdTokenResult(user);
         if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
         const account = normalizeAccount(user.email || "");
         if (result.signInProvider !== "google.com" || result.claims.email_verified !== true ||
@@ -1036,40 +925,35 @@
           await rejectVerifiedSession("請使用已驗證電子郵件的 Google 帳號登入。", epoch);
           return;
         }
-        let roleData = null;
-        if (account === OWNER_EMAIL) {
-          roleData = { ...INITIAL_ROLES[OWNER_EMAIL] };
-        } else if (isFirestoreReady()) {
-          try {
-            const roleSnap = await fsSDK.getDoc(fsSDK.doc(firestoreDB, "users", account));
-            if (roleSnap.exists()) {
-              const d = roleSnap.data() || {};
-              if (["editor", "viewer"].includes(d.role)) {
-                roleData = { key: account, account, role: d.role, isCreator: Boolean(d.isCreator) };
-              }
-            }
-          } catch (fsErr) {
-            await rejectVerifiedSession(authErrorMessage(fsErr), epoch);
-            return;
-          }
-        } else {
-          roleData = getLocalRoles()[account];
-        }
-        if (!roleData || !["editor", "viewer"].includes(roleData.role)) {
-          await rejectVerifiedSession("此 Google 帳號尚未加入人員權限名單，請聯繫管理員。", epoch);
+        googleVerified = true;
+        hideLoginError();
+        cloudStage = "初始化 Firestore";
+        el.authStatus.textContent = "Google 驗證成功，正在連線至 Firestore…";
+        await ensureFirestoreReady();
+        if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
+        cloudStage = "讀取雲端人員權限";
+        const roleData = await resolveCloudRole(account);
+        if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
+        if (!roleData) {
+          await rejectVerifiedSession("Google 驗證成功，但此帳號未加入有效的雲端人員名單（user_roles）。請聯繫管理員。", epoch);
           return;
         }
-        try {
-          await loadAllData();
-        } catch (fsErr) {
-          await rejectVerifiedSession(authErrorMessage(fsErr), epoch);
-          return;
-        }
+        cloudStage = "讀取雲端條目與分類";
+        await loadAllData(roleData, account);
         if (epoch !== authEpoch || firebaseAuth.currentUser?.uid !== user.uid) return;
         showVerifiedSession(account, roleData);
         el.authStatus.textContent = "";
       } catch (err) {
-        await rejectVerifiedSession(authErrorMessage(err), epoch);
+        if (epoch !== authEpoch) return;
+        if (googleVerified && firebaseAuth.currentUser?.uid === user?.uid) {
+          // Keep verified Auth session, but do not expose database or use local fallback.
+          clearAuthSession();
+          cloudRetry = true;
+          showLoginError("Google 登入成功，但" + cloudStage + "失敗：" + authErrorMessage(err));
+          el.authStatus.textContent = "帳號已驗證，資料庫尚未就緒。可重試連線或切換帳號。";
+        } else {
+          await rejectVerifiedSession(authErrorMessage(err), epoch);
+        }
       } finally {
         if (epoch === authEpoch) {
           authChecking = false;
@@ -1085,6 +969,10 @@
       hideLoginError();
       el.authStatus.textContent = "正在開啟 Google 帳號選擇視窗…";
       try {
+        if (cloudRetry && firebaseAuth.currentUser) {
+          await onFirebaseAuthChanged(firebaseAuth.currentUser);
+          return;
+        }
         await authSDK.signInWithPopup(firebaseAuth, googleProvider);
         // 只由 onAuthStateChanged 驗證並顯示資料庫。
       } catch (err) {
@@ -1100,6 +988,8 @@
       if (!firebaseAuth || authBusy) return;
       authBusy = true;
       ++authEpoch;
+      cloudRetry = false;
+      authChecking = false;
       clearAuthSession();
       refreshAuthButton();
       try {
@@ -1120,16 +1010,13 @@
       }
       // 動態載入：SDK 或網路失敗時仍可顯示原站版面、切換主題並提示原因。
       try {
-        const [appSDK, authentication, firestoreMod] = await Promise.all([
+        const [appSDK, authentication] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
-          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
-          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js")
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js")
         ]);
-        const firebaseApp = appSDK.initializeApp(FIREBASE_CONFIG);
+        firebaseApp = appSDK.initializeApp(FIREBASE_CONFIG);
         authSDK = authentication;
         firebaseAuth = authSDK.getAuth(firebaseApp);
-        fsSDK = firestoreMod;
-        firestoreDB = fsSDK.getFirestore(firebaseApp);
         await authSDK.setPersistence(firebaseAuth, authSDK.browserSessionPersistence);
         googleProvider = new authSDK.GoogleAuthProvider();
         googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -1450,6 +1337,7 @@
       if (!isEditor()) return;
 
       renderCategoriesTable();
+      el.addUserForm.classList.toggle("hidden", !isOwner());
 
       const entries = Object.entries(state.roles).map(([key, val]) => ({
         ...val,
@@ -1461,7 +1349,7 @@
       entries.forEach((entry) => {
         const tr = document.createElement("tr");
         const isLastEditor = entry.role === "editor" && isFullEmail(entry.account) && totalEditors <= 1;
-        const locked = entry.account === OWNER_EMAIL || entry.account === state.userEmail;
+        const locked = !isOwner() || entry.account === OWNER_EMAIL || entry.account === state.userEmail;
 
         const selectEl = document.createElement("select");
         selectEl.innerHTML = `
@@ -1518,14 +1406,12 @@
     let backupReview = null;
     let backupBusy = false;
 
-    const isOwner = () => isEditor() && Boolean(state.roles[state.userEmail]?.isCreator);
+    const isOwner = () => isEditor() && state.userEmail === OWNER_EMAIL && state.roles[OWNER_EMAIL]?.isCreator === true;
 
-    function backupSource() { return isFirestoreReady() ? "firestore" : "local"; }
+    function backupSource() { requireFirestore(); return "firestore"; }
 
     function backupSourceLabel() {
-      return isFirestoreReady()
-        ? "目前資料來源：Firebase Cloud Firestore（雲端同步）"
-        : "目前資料來源：本機瀏覽器（不會同步至其他裝置）";
+      return "目前資料來源：Firebase Cloud Firestore（雲端同步）";
     }
 
     function backupStatus(message = "", error = false) {
@@ -1690,21 +1576,12 @@
 
     async function readBackupSnapshot(session) {
       assertBackupSession(session);
-      let articles, roles, categories;
-      if (session.source === "firestore" && isFirestoreReady()) {
-        const [aList, rMap, cList] = await Promise.all([
-          fetchArticlesFromFirestore(),
-          fetchRolesFromFirestore(),
-          fetchCategoriesFromFirestore()
-        ]);
-        articles = aList;
-        roles = Object.values(rMap);
-        categories = cList;
-      } else {
-        articles = getLocalArticles();
-        roles = Object.values(getLocalRoles());
-        categories = getLocalCategories();
-      }
+      requireFirestore();
+      const [articles, rMap, baseCategories] = await Promise.all([
+        fetchArticlesFromFirestore(), fetchRolesFromFirestore(), fetchCategoriesFromFirestore()
+      ]);
+      const roles = Object.values(rMap);
+      let categories = baseCategories;
       if (!Array.isArray(categories) || !Array.isArray(articles) ||
           categories.some(name => typeof name !== "string") ||
           articles.some(item => !backupIsObject(item) || typeof item.category !== "string")) {
@@ -1765,6 +1642,9 @@
       } else {
         throw new Error("無效的還原方式。");
       }
+      if (restoreRoles && incoming.roles.some(r => !isFullEmail(r.key))) {
+        throw new Error("備份含舊工作帳號，請取消權限還原，並由網站建立者以完整 Google 信箱重新加入。");
+      }
       if (restoreRoles) {
         const creator = current.roles.find(item => item.key === account && item.isCreator);
         if (!creator) throw new Error("目前帳號不是網站建立者。");
@@ -1801,35 +1681,8 @@
       });
     }
 
-    function persistLocalBackup(next) {
-      const changes = [
-        [STORAGE_KEYS.articles, JSON.stringify(next.articles)],
-        [STORAGE_KEYS.categories, JSON.stringify(next.categories)],
-        [STORAGE_KEYS.roles, JSON.stringify(Object.fromEntries(next.roles.map(item => [item.key, item])))]
-      ];
-      const prior = changes.map(([key]) => [key, localStorage.getItem(key)]);
-      const written = [];
-      try {
-        for (const [key, value] of changes) {
-          localStorage.setItem(key, value);
-          written.push(key);
-        }
-      } catch (err) {
-        try {
-          for (const [key, value] of prior) {
-            if (!written.includes(key)) continue;
-            if (value === null) localStorage.removeItem(key);
-            else localStorage.setItem(key, value);
-          }
-        } catch {
-          throw new Error("本機儲存失敗，且無法完整回復；請使用還原前備份。");
-        }
-        throw new Error("本機儲存失敗，原有資料已保留。請檢查瀏覽器儲存空間。");
-      }
-    }
-
     function backupError(err) {
-      return err?.message || "操作失敗。";
+      return authErrorMessage(err);
     }
 
     backupUI.Export.addEventListener("click", async () => {
@@ -1914,30 +1767,45 @@
           throw new Error("資料在預覽後已變更，為避免覆蓋新資料，請重新檢查並下載備份。");
         }
         assertBackupSession(review.session);
-        if (review.session.source === "firestore" && isFirestoreReady()) {
-          const nextData = review.plan.next;
-          const batch = fsSDK.writeBatch(firestoreDB);
-          if (review.mode === "replace") {
-            const existingIds = new Set(review.current.data.articles.map((a) => a.id));
-            const nextIds = new Set(nextData.articles.map((a) => a.id));
-            for (const id of existingIds) {
-              if (!nextIds.has(id)) batch.delete(fsSDK.doc(firestoreDB, "articles", id));
-            }
+        requireFirestore();
+        const nextData = review.plan.next;
+        const priorData = fresh.data;
+        const batch = fsSDK.writeBatch(firestoreDB);
+        let writes = 0;
+        const nextIds = new Set(nextData.articles.map(a => a.id));
+        if (review.mode === "replace") {
+          for (const a of priorData.articles) {
+            if (!nextIds.has(a.id)) { batch.delete(fsSDK.doc(firestoreDB, "articles", a.id)); writes++; }
           }
-          for (const art of nextData.articles) {
-            const { id, ...rest } = art;
-            batch.set(fsSDK.doc(firestoreDB, "articles", id), rest);
-          }
-          batch.set(fsSDK.doc(firestoreDB, "categories", "default"), { list: nextData.categories });
-          if (review.roles) {
-            for (const r of nextData.roles) {
-              batch.set(fsSDK.doc(firestoreDB, "users", r.key), r);
-            }
-          }
-          await batch.commit();
-        } else {
-          persistLocalBackup(review.plan.next);
         }
+        const priorArticles = new Map(priorData.articles.map(a => [a.id,a]));
+        for (const art of nextData.articles) {
+          if (JSON.stringify(priorArticles.get(art.id)) === JSON.stringify(art)) continue;
+          const { id, serverUpdatedAt, ...rest } = art;
+          if (serverUpdatedAt) rest.serverUpdatedAt = new fsSDK.Timestamp(serverUpdatedAt.seconds, serverUpdatedAt.nanoseconds);
+          batch.set(fsSDK.doc(firestoreDB, "articles", id), rest);
+          writes++;
+        }
+        if (JSON.stringify(priorData.categories) !== JSON.stringify(nextData.categories)) {
+          batch.set(categoryRef(), categoryRecord(nextData.categories)); writes++;
+        }
+        if (review.roles) {
+          if (!isOwner()) throw new Error("只有網站建立者可以還原權限。");
+          const priorRoles = new Map(priorData.roles.map(r=>[r.key,r]));
+          const nextRoles = new Map(nextData.roles.map(r=>[r.key,r]));
+          for (const r of priorData.roles) {
+            if (r.key !== OWNER_EMAIL && !nextRoles.has(r.key)) { batch.delete(roleRef(r.key)); writes++; }
+          }
+          for (const r of nextData.roles) {
+            if (r.key !== OWNER_EMAIL && JSON.stringify(priorRoles.get(r.key)) !== JSON.stringify(r)) {
+              batch.set(roleRef(r.key), r); writes++;
+            }
+          }
+        }
+        if (writes > 450 || new TextEncoder().encode(JSON.stringify(nextData)).length > 4*1024*1024) {
+          throw new Error("本次異動超過安全批次上限，未執行匯入。");
+        }
+        if (writes) await batch.commit();
         assertBackupSession(review.session);
         const next = review.plan.next;
         state.articles = next.articles;
@@ -1960,13 +1828,12 @@
     // 11. 事件監聽
     // =========================================================================
     window.addEventListener("unhandledrejection", (event) => {
-      if (event.reason?.name === "QuotaExceededError" || event.reason?.name === "SecurityError") {
-        event.preventDefault();
-        alert("本機資料儲存失敗，請檢查瀏覽器儲存空間與設定後再試。");
-      }
+      event.preventDefault();
+      alert("操作未完成：" + authErrorMessage(event.reason) + "\n請重新整理確認雲端資料，再決定是否重試。");
     });
     el.btnLogin.addEventListener("click", handleGoogleLogin);
     el.btnLogout.addEventListener("click", handleGoogleLogout);
+    el.btnSwitchGoogle.addEventListener("click", handleGoogleLogout);
 
     el.btnWikiView.addEventListener("click", () => {
       state.currentPage = "category";
