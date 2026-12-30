@@ -1,0 +1,1763 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>紫晶設計資料庫</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <header class="topbar">
+    <div class="brand" id="brandHome">
+      <img id="brandLogo" class="brand-logo" src="./Logo-紫.png" alt="紫晶設計 Logo" />
+      <span>紫晶設計資料庫</span>
+      <span id="roleBadge" class="badge hidden"></span>
+    </div>
+    <div class="topbar-right">
+      <button id="btnToggleTheme" type="button" title="切換深色／淺色外觀">深色模式</button>
+      <div class="nav-actions hidden" id="loggedInNav">
+        <span id="currentUserEmail" class="user-email-label"></span>
+        <button id="btnWikiView">知資料庫瀏覽</button>
+        <button id="btnNewArticle" class="primary hidden">+ 新增條目</button>
+        <button id="btnSettingsView" class="hidden">設定</button>
+        <button id="btnLogout">登出</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 登入畫面 -->
+  <section id="loginScreen" class="login-wrap">
+    <h1>紫晶設計資料庫</h1>
+    <div id="loginError" class="alert error hidden"></div>
+    <form id="loginForm" class="login-form">
+      <input
+        id="loginAccountInput"
+        class="login-input"
+        type="text"
+        required
+        autocomplete="username"
+        placeholder="請輸入工作帳號"
+      />
+      <button id="btnLogin" type="submit" class="primary">登入</button>
+    </form>
+  </section>
+
+  <!-- 主應用程式 -->
+  <main id="appLayout" class="layout hidden">
+    <!-- 左側搜尋、分類與標籤 -->
+    <aside class="sidebar">
+      <h3>關鍵字搜尋</h3>
+      <input id="searchInput" class="search-input" type="search" placeholder="搜尋標題、標籤或內文..." />
+
+      <h3>分類</h3>
+      <div id="categoryList" class="filter-list"></div>
+
+      <h3>標籤</h3>
+      <div id="tagCloud" class="tag-cloud"></div>
+    </aside>
+
+    <!-- 右側主內容區 -->
+    <section class="main-card">
+      <!-- 0. 分類議題列表模式 -->
+      <div id="categoryMode" class="hidden">
+        <div class="category-overview-header">
+          <h2 id="categoryOverviewTitle" class="category-overview-title"></h2>
+          <span id="categoryOverviewCount" class="badge"></span>
+        </div>
+        <div id="categoryTopicGrid" class="topic-grid"></div>
+      </div>
+
+      <!-- 1. 詞條閱讀模式 -->
+      <div id="viewMode">
+        <button id="btnBackToCategory" class="back-to-category-btn">← 返回此分類所有議題</button>
+        <div class="article-header">
+          <div>
+            <h1 id="articleTitle" class="article-title"></h1>
+            <div class="meta-row">
+              <span id="articleCategory" class="badge"></span>
+              <span id="articleTags"></span>
+              <span id="articleUpdated"></span>
+            </div>
+          </div>
+          <div class="article-actions">
+            <button id="btnEditArticle" class="hidden">編輯此條目</button>
+            <button id="btnDeleteArticle" class="danger hidden">刪除</button>
+          </div>
+        </div>
+        <div id="articleContent" class="content-body"></div>
+      </div>
+
+      <!-- 2. 新增／編輯詞條表單（僅 Editor 可見） -->
+      <div id="editorMode" class="hidden">
+        <h2 id="formHeading" class="section-heading">新增資料庫條目</h2>
+        <p class="section-desc">
+          在內文輸入 <code>[[詞條標題]]</code> 可建立跨頁面連結；修改詞條標題時，其他條目中指向此詞條的連結會自動連動更新。
+        </p>
+        <div class="field">
+          <label for="inputTitle">詞條標題</label>
+          <input id="inputTitle" type="text" />
+        </div>
+        <div class="field">
+          <label for="inputCategory">分類</label>
+          <select id="inputCategory"></select>
+        </div>
+        <div class="field">
+          <label for="inputTags">標籤（以逗號或空格分隔，可加 #）</label>
+          <input id="inputTags" type="text" />
+        </div>
+        <div class="field">
+          <label for="inputContent">內容</label>
+          <textarea id="inputContent"></textarea>
+        </div>
+        <div class="form-actions">
+          <button id="btnSaveArticle" class="primary">儲存條目</button>
+          <button id="btnCancelEdit">取消</button>
+        </div>
+      </div>
+
+      <!-- 3. 設定頁面：分類管理、人員權限管理、使用說明（僅 Editor 可見） -->
+      <div id="settingsMode" class="hidden">
+        <!-- 區塊 A：分類管理 -->
+        <div class="settings-block editor-only-settings">
+          <h2 class="section-heading">分類管理</h2>
+          <p class="section-desc">
+            可自由新增、重新命名或刪除資料庫分類；重新命名分類時，原有條目的分類名稱會一併自動更新。
+          </p>
+          <div id="categoryAlert" class="alert warn hidden"></div>
+
+          <form id="addCategoryForm" class="add-user-form">
+            <input id="newCategoryName" class="add-user-email" type="text" required placeholder="請輸入新分類名稱" />
+            <button type="submit" class="primary">新增分類</button>
+          </form>
+
+          <table>
+            <thead>
+              <tr>
+                <th>分類名稱</th>
+                <th>條目數量</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="categoriesTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- 區塊 B：人員權限管理 -->
+        <div class="settings-block editor-only-settings">
+          <h2 class="section-heading">人員權限管理</h2>
+          <p class="section-desc">
+            可編輯人員（<code>editor</code>）可在此切換他人權限，系統至少需保留一位 <code>editor</code>。
+          </p>
+          <div id="settingsAlert" class="alert warn hidden"></div>
+
+          <form id="addUserForm" class="add-user-form">
+            <input id="newUserEmail" class="add-user-email" type="text" required placeholder="請輸入工作帳號" />
+            <select id="newUserRole" class="add-user-role">
+              <option value="editor">可編輯人員 (Editor)</option>
+              <option value="viewer">只能觀看 (Viewer)</option>
+            </select>
+            <button type="submit" class="primary">加入／更新名單</button>
+          </form>
+
+          <table>
+            <thead>
+              <tr>
+                <th>工作帳號</th>
+                <th>目前權限</th>
+                <th>權限切換</th>
+                <th>移除</th>
+              </tr>
+            </thead>
+            <tbody id="rolesTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- 區塊：手動資料備份與還原（僅 Editor） -->
+        <div class="settings-block editor-only-settings" id="backupSettings">
+          <h2 class="section-heading">資料備份與還原</h2>
+          <p id="backupSource" class="section-desc" aria-live="polite"></p>
+          <div class="backup-panel">
+            <h3>匯出備份</h3>
+            <p class="section-desc">下載所有條目、分類、標籤、跨頁面連結、修改紀錄欄位與人員權限。JSON 檔可能含公司機密，請妥善保存。</p>
+            <button id="backupExport" type="button" class="primary">匯出全部資料（JSON）</button>
+          </div>
+          <div class="backup-panel">
+            <h3>匯入與還原</h3>
+            <div class="field">
+              <label for="backupFile">選擇備份檔案（.json）</label>
+              <input id="backupFile" type="file" accept=".json,application/json" />
+            </div>
+            <div class="field">
+              <label for="backupMode">還原方式</label>
+              <select id="backupMode">
+                <option value="merge">合併匯入（保留現有資料，不覆蓋）</option>
+                <option value="replace">完整還原（以備份取代所有條目與分類）</option>
+              </select>
+            </div>
+            <label class="backup-check"><input id="backupRoles" type="checkbox" /> 同時還原人員權限（僅網站建立者；預設不變更）</label>
+            <p class="section-desc">完整還原可能刪除現有資料。請先關閉此資料庫的其他分頁。匯入前須先檢查並下載目前資料的備份。</p>
+            <button id="backupPreview" type="button">檢查備份與預覽異動</button>
+            <div id="backupReview" class="backup-review hidden">
+              <p id="backupSummary"></p>
+              <button id="backupBefore" type="button">下載還原前備份（JSON）</button>
+              <label class="backup-check"><input id="backupSaved" type="checkbox" disabled /> 我已確認還原前的備份檔下載成功</label>
+              <button id="backupApply" type="button" class="primary" disabled>確認執行匯入</button>
+            </div>
+          </div>
+          <div id="backupStatus" class="alert warn hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- 區塊 C：簡易使用說明 -->
+        <div class="settings-block">
+          <h2 class="section-heading">使用說明與語法指南</h2>
+          <div class="guide-box">
+            <details class="guide-section">
+              <summary>1. 跨頁面條目連結語法</summary>
+            <ul>
+              <li>
+                <strong>直接以標題建立連結：</strong>在內文輸入 <code>[[詞條標題]]</code>，例如 <code>[[公司 Gmail 信箱]]</code>，閱讀時點擊即可跳轉至該頁面。
+              </li>
+              <li>
+                <strong>快速建立尚未存在的頁面：</strong>若連結指向的詞條尚未建立，會顯示為紅色虛線（例如 <code>公司 Gmail 信箱?</code>），<code>Editor</code> 直接點擊即可開啟新增表單並自動帶入該標題。
+              </li>
+              <li>
+                <strong>標題修改自動連動：</strong>當你修改某篇被連結詞條的標題並儲存後，其他條目內文裡的 <code>[[...]]</code> 目標標題會自動同步更新。
+              </li>
+            </ul>
+            </details>
+
+            <details class="guide-section">
+              <summary>2. 分類、標籤與搜尋</summary>
+            <ul>
+              <li>
+                <strong>分類管理：</strong>可在上方「分類管理」新增、改名或刪除分類（刪除前需先確認該分類下無任何條目）。
+              </li>
+              <li>
+                <strong>標籤篩選：</strong>編輯條目時可用空格或逗號分隔多個標籤（例如 <code>#帳密, #廠商</code>），點擊左側標籤可快速篩選相關議題。
+              </li>
+              <li>
+                <strong>即時關鍵字搜尋：</strong>左側搜尋框會同時比對標題、分類、標籤與內文純文字內容。
+              </li>
+            </ul>
+            </details>
+
+            <details class="guide-section">
+              <summary>3. 權限與外觀設定</summary>
+            <ul>
+              <li>
+                <strong>Editor（可編輯人員）：</strong>可新增、編輯、刪除條目，並可進入「設定」管理分類與人員權限。
+              </li>
+              <li>
+                <strong>Viewer（只能觀看）：</strong>僅可瀏覽、搜尋與點擊跨頁面連結，無法修改內容；可進入設定頁面查看「使用說明與語法指南」。
+              </li>
+              <li>
+                <strong>深淺色模式：</strong>可隨時點擊右上角「深色模式／淺色模式」按鈕切換畫面主題。
+              </li>
+            </ul>
+            </details>
+
+            <details class="guide-section">
+              <summary>4. Markdown 排版語法</summary>
+              <div class="markdown-guide-table-wrap">
+                <table class="markdown-guide-table">
+                  <thead><tr><th>Markdown 顯示效果</th><th>輸入語法</th></tr></thead>
+                  <tbody>
+                    <tr><td><em>斜體</em></td><td><code>*斜體*</code></td></tr>
+                    <tr><td><strong>粗體</strong></td><td><code>**粗體**</code></td></tr>
+                    <tr><td><strong><em>粗體傾斜</em></strong></td><td><code>***粗體傾斜***</code></td></tr>
+                    <tr><td><del>刪除線</del></td><td><code>~~刪除線~~</code></td></tr>
+                    <tr><td><u>下劃線</u></td><td><code>__下劃線__</code></td></tr>
+                    <tr><td><h1>大標題 H1</h1></td><td><code># 大標題 H1</code></td></tr>
+                    <tr><td><h2>中標題 H2</h2></td><td><code>## 中標題 H2</code></td></tr>
+                    <tr><td><h3>小標題 H3</h3></td><td><code>### 小標題 H3</code></td></tr>
+                    <tr><td><ul><li>項目符號1<ul><li>前空2格縮排，須有大、小項</li><li>前加空格縮排，需2項以上</li></ul></li></ul></td><td><code class="markdown-list-syntax">- 項目符號1
+  - 前空2格縮排，須有大、小項
+  - 前加空格縮排，需2項以上</code></td></tr>
+                    <tr><td><code>引言</code></td><td><code>`引言`</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // 本機帳號與瀏覽器儲存
+    const INITIAL_ROLES = {
+      "ame95x": { key: "ame95x", account: "ame95x", role: "editor", isCreator: true },
+      "ame95g": { key: "ame95g", account: "ame95g", role: "editor", isCreator: false }
+    };
+
+    const DEFAULT_CATEGORIES = [
+      "名詞解釋",
+      "製作物流程",
+      "溝通與校稿",
+      "帳號密碼與聯繫",
+      "新人指南"
+    ];
+
+    const STORAGE_KEYS = {
+      articles: "amethyst_wiki_articles_v1",
+      roles: "amethyst_wiki_roles_v1",
+      categories: "amethyst_wiki_categories_v1",
+      theme: "amethyst_wiki_theme_v1"
+    };
+
+    // =========================================================================
+    // 2. 應用程式狀態
+    // =========================================================================
+    const state = {
+      userEmail: null,
+      userRole: null,
+      articles: [],
+      roles: {},
+      categories: [...DEFAULT_CATEGORIES],
+      selectedArticleId: null,
+      selectedCategory: "ALL",
+      selectedTag: null,
+      searchQuery: "",
+      currentPage: "category",
+      editingArticleId: null,
+      originalEditingTitle: ""
+    };
+
+    const el = {
+      btnToggleTheme: document.getElementById("btnToggleTheme"),
+      loginScreen: document.getElementById("loginScreen"),
+      loginError: document.getElementById("loginError"),
+      loginForm: document.getElementById("loginForm"),
+      loginAccountInput: document.getElementById("loginAccountInput"),
+      appLayout: document.getElementById("appLayout"),
+      loggedInNav: document.getElementById("loggedInNav"),
+      roleBadge: document.getElementById("roleBadge"),
+      currentUserEmail: document.getElementById("currentUserEmail"),
+      btnWikiView: document.getElementById("btnWikiView"),
+      btnNewArticle: document.getElementById("btnNewArticle"),
+      btnSettingsView: document.getElementById("btnSettingsView"),
+      btnLogout: document.getElementById("btnLogout"),
+      btnLogin: document.getElementById("btnLogin"),
+      searchInput: document.getElementById("searchInput"),
+      categoryList: document.getElementById("categoryList"),
+      tagCloud: document.getElementById("tagCloud"),
+      categoryMode: document.getElementById("categoryMode"),
+      categoryOverviewTitle: document.getElementById("categoryOverviewTitle"),
+      categoryOverviewCount: document.getElementById("categoryOverviewCount"),
+      categoryTopicGrid: document.getElementById("categoryTopicGrid"),
+      viewMode: document.getElementById("viewMode"),
+      btnBackToCategory: document.getElementById("btnBackToCategory"),
+      editorMode: document.getElementById("editorMode"),
+      settingsMode: document.getElementById("settingsMode"),
+      articleTitle: document.getElementById("articleTitle"),
+      articleCategory: document.getElementById("articleCategory"),
+      articleTags: document.getElementById("articleTags"),
+      articleUpdated: document.getElementById("articleUpdated"),
+      articleContent: document.getElementById("articleContent"),
+      btnEditArticle: document.getElementById("btnEditArticle"),
+      btnDeleteArticle: document.getElementById("btnDeleteArticle"),
+      formHeading: document.getElementById("formHeading"),
+      inputTitle: document.getElementById("inputTitle"),
+      inputCategory: document.getElementById("inputCategory"),
+      inputTags: document.getElementById("inputTags"),
+      inputContent: document.getElementById("inputContent"),
+      btnSaveArticle: document.getElementById("btnSaveArticle"),
+      btnCancelEdit: document.getElementById("btnCancelEdit"),
+      categoryAlert: document.getElementById("categoryAlert"),
+      addCategoryForm: document.getElementById("addCategoryForm"),
+      newCategoryName: document.getElementById("newCategoryName"),
+      categoriesTableBody: document.getElementById("categoriesTableBody"),
+      settingsAlert: document.getElementById("settingsAlert"),
+      addUserForm: document.getElementById("addUserForm"),
+      newUserEmail: document.getElementById("newUserEmail"),
+      newUserRole: document.getElementById("newUserRole"),
+      rolesTableBody: document.getElementById("rolesTableBody")
+    };
+
+    const isEditor = () => state.userRole === "editor";
+
+    // =========================================================================
+    // 3. 深淺色主題切換
+    // =========================================================================
+    function applyTheme(theme) {
+      const isDark = theme === "dark";
+      document.body.classList.toggle("dark-mode", isDark);
+      document.getElementById("brandLogo").src = isDark ? "./Logo-白.png" : "./Logo-紫.png";
+      el.btnToggleTheme.textContent = isDark ? "淺色模式" : "深色模式";
+      try {
+        localStorage.setItem(STORAGE_KEYS.theme, isDark ? "dark" : "light");
+      } catch (e) {
+        // 忽略本機儲存錯誤
+      }
+    }
+
+    function initTheme() {
+      let savedTheme = "light";
+      try {
+        savedTheme = localStorage.getItem(STORAGE_KEYS.theme) || "light";
+      } catch (e) {
+        savedTheme = "light";
+      }
+      applyTheme(savedTheme);
+    }
+
+    initTheme();
+
+    el.btnToggleTheme.addEventListener("click", () => {
+      const nextTheme = document.body.classList.contains("dark-mode") ? "light" : "dark";
+      applyTheme(nextTheme);
+    });
+
+    // =========================================================================
+    // 4. 基礎工具函式
+    // =========================================================================
+    function normalizeAccount(raw = "") {
+      return String(raw).trim().toLowerCase();
+    }
+
+    function showLoginError(msg) {
+      el.loginError.textContent = msg;
+      el.loginError.classList.remove("hidden");
+    }
+
+    function hideLoginError() {
+      el.loginError.classList.add("hidden");
+    }
+
+    function showCategoryWarning(msg) {
+      el.categoryAlert.textContent = msg;
+      el.categoryAlert.classList.remove("hidden");
+    }
+
+    function hideCategoryWarning() {
+      el.categoryAlert.classList.add("hidden");
+    }
+
+    function showSettingsWarning(msg) {
+      el.settingsAlert.textContent = msg;
+      el.settingsAlert.classList.remove("hidden");
+    }
+
+    function hideSettingsWarning() {
+      el.settingsAlert.classList.add("hidden");
+    }
+
+    // =========================================================================
+    // 5. 本機儲存輔助
+    // =========================================================================
+    function buildDefaultRolesMap() {
+      return {
+        ame95x: { ...INITIAL_ROLES.ame95x },
+        ame95g: { ...INITIAL_ROLES.ame95g }
+      };
+    }
+
+    function getLocalRoles() {
+      const fallbackMap = buildDefaultRolesMap();
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.roles);
+        if (!saved) {
+          localStorage.setItem(STORAGE_KEYS.roles, JSON.stringify(fallbackMap));
+          return fallbackMap;
+        }
+        const parsed = JSON.parse(saved);
+        if (!parsed || typeof parsed !== "object") {
+          return fallbackMap;
+        }
+        const normalized = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!v || typeof v !== "object") continue;
+          const cleanKey = normalizeAccount(v.account || v.email || k || "");
+          if (!cleanKey) continue;
+          const roleVal = v.role === "editor" || v.role === "viewer" ? v.role : "viewer";
+          normalized[cleanKey] = {
+            key: cleanKey,
+            account: cleanKey,
+            role: roleVal,
+            isCreator: Boolean(v.isCreator || INITIAL_ROLES[cleanKey]?.isCreator)
+          };
+        }
+        return Object.keys(normalized).length > 0 ? normalized : fallbackMap;
+      } catch (e) {
+        return fallbackMap;
+      }
+    }
+
+    function saveLocalRoles(rolesObj) {
+      localStorage.setItem(STORAGE_KEYS.roles, JSON.stringify(rolesObj));
+    }
+
+    function getLocalArticles() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.articles);
+        if (!saved) return [];
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveLocalArticles(articlesArr) {
+      localStorage.setItem(STORAGE_KEYS.articles, JSON.stringify(articlesArr));
+    }
+
+    function getLocalCategories() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.categories);
+        if (!saved) {
+          localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES));
+          return [...DEFAULT_CATEGORIES];
+        }
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((c) => String(c).trim()).filter(Boolean);
+        }
+        return [...DEFAULT_CATEGORIES];
+      } catch (e) {
+        return [...DEFAULT_CATEGORIES];
+      }
+    }
+
+    function saveLocalCategories(catArr) {
+      localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(catArr));
+    }
+
+    function mergeCategoriesWithArticles(baseCategories, articlesList) {
+      const set = new Set(baseCategories.map((c) => c.trim()).filter(Boolean));
+      articlesList.forEach((a) => {
+        if (a.category && a.category.trim()) {
+          set.add(a.category.trim());
+        }
+      });
+      return [...set];
+    }
+
+    // =========================================================================
+    // 6. 連結解析與自動連動更新工具
+    // =========================================================================
+    function stripWikiSyntaxToPlainText(rawContent = "") {
+      return rawContent.replace(/\[\[([^\]\[|]+)\]\]/g, (_, rawTitle) => rawTitle.trim());
+    }
+
+    function rewriteWikiLinksInContent(content = "", oldTitle = "", newTitle = "") {
+      const cleanOld = oldTitle.trim().toLowerCase();
+      const cleanNew = newTitle.trim();
+      if (!cleanOld || !cleanNew || cleanOld === cleanNew.toLowerCase()) {
+        return content;
+      }
+
+      return content.replace(/\[\[([^\]\[|]+)\]\]/g, (fullMatch, rawTitle) => {
+        return rawTitle.trim().toLowerCase() === cleanOld ? `[[${cleanNew}]]` : fullMatch;
+      });
+    }
+
+    // =========================================================================
+    // 7. 資料讀取與儲存（本機）
+    // =========================================================================
+    async function resolveAccountRole(inputAccount) {
+      const candidates = [inputAccount];
+      if (inputAccount.includes("@")) {
+        const prefix = normalizeAccount(inputAccount.split("@")[0]);
+        if (prefix && !candidates.includes(prefix)) {
+          candidates.push(prefix);
+        }
+      }
+
+
+      const localRoles = getLocalRoles();
+      for (const key of candidates) {
+        if (localRoles[key]) {
+          return { key, data: localRoles[key] };
+        }
+      }
+      return null;
+    }
+
+    async function loadAllData() {
+
+      state.articles = getLocalArticles();
+      state.roles = getLocalRoles();
+      state.categories = mergeCategoriesWithArticles(getLocalCategories(), state.articles);
+      if (!state.selectedArticleId && state.articles.length > 0) {
+        state.selectedArticleId = state.articles[0].id;
+      }
+    }
+
+    async function persistCategories(nextCategories) {
+      const cleanList = [...new Set(nextCategories.map((c) => c.trim()).filter(Boolean))];
+      state.categories = cleanList;
+
+      saveLocalCategories(cleanList);
+    }
+
+    async function addCategory(rawName) {
+      hideCategoryWarning();
+      if (!isEditor()) return;
+      const name = rawName.trim();
+      if (!name) return;
+
+      if (state.categories.some((c) => c.toLowerCase() === name.toLowerCase())) {
+        showCategoryWarning(`分類「${name}」已存在。`);
+        return;
+      }
+
+      await persistCategories([...state.categories, name]);
+      renderAll();
+    }
+
+    async function renameCategory(oldName, rawNewName) {
+      hideCategoryWarning();
+      if (!isEditor()) return;
+      const newName = rawNewName.trim();
+      if (!newName || newName === oldName) return;
+
+      if (state.categories.some((c) => c !== oldName && c.toLowerCase() === newName.toLowerCase())) {
+        showCategoryWarning(`分類「${newName}」已存在，請使用其他名稱。`);
+        return;
+      }
+
+      const nextCategories = state.categories.map((c) => (c === oldName ? newName : c));
+      await persistCategories(nextCategories);
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const affectedArticles = state.articles.filter((a) => a.category === oldName);
+
+      for (const art of affectedArticles) {
+        const updatedArt = {
+          ...art,
+          category: newName,
+          updatedBy: state.userEmail,
+          updatedAt: todayStr
+        };
+
+
+        const localList = getLocalArticles();
+        const idx = localList.findIndex((x) => x.id === art.id);
+        if (idx >= 0) {
+          localList[idx] = updatedArt;
+          saveLocalArticles(localList);
+        }
+      }
+
+      if (state.selectedCategory === oldName) {
+        state.selectedCategory = newName;
+      }
+
+      await loadAllData();
+      renderAll();
+    }
+
+    async function deleteCategory(catName) {
+      hideCategoryWarning();
+      if (!isEditor()) return;
+
+      if (state.categories.length <= 1) {
+        showCategoryWarning("系統至少需保留一個分類，無法刪除最後一個分類。");
+        return;
+      }
+
+      const usedCount = state.articles.filter((a) => a.category === catName).length;
+      if (usedCount > 0) {
+        showCategoryWarning(`「${catName}」目前仍有 ${usedCount} 篇條目使用中，請先將這些條目改為其他分類後再刪除。`);
+        return;
+      }
+
+      const nextCategories = state.categories.filter((c) => c !== catName);
+      await persistCategories(nextCategories);
+
+      if (state.selectedCategory === catName) {
+        state.selectedCategory = "ALL";
+      }
+
+      renderAll();
+    }
+
+    async function syncLinkedArticlesOnTitleChange(targetId, oldTitle, newTitle, todayStr) {
+      const cleanOld = (oldTitle || "").trim();
+      const cleanNew = (newTitle || "").trim();
+      if (!cleanOld || !cleanNew || cleanOld.toLowerCase() === cleanNew.toLowerCase()) {
+        return;
+      }
+
+      const affected = state.articles.filter(
+        (a) => a.id !== targetId && typeof a.content === "string" && a.content.includes("[[")
+      );
+
+      for (const item of affected) {
+        const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
+        if (updatedContent !== item.content) {
+          const nextItem = {
+            ...item,
+            content: updatedContent,
+            updatedBy: state.userEmail,
+            updatedAt: todayStr
+          };
+
+
+          const localList = getLocalArticles();
+          const idx = localList.findIndex((x) => x.id === item.id);
+          if (idx >= 0) {
+            localList[idx] = nextItem;
+            saveLocalArticles(localList);
+          }
+        }
+      }
+    }
+
+    async function saveArticleToStore(articleData, existingId = null, oldTitle = "") {
+      const slugId =
+        existingId ||
+        articleData.title
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, "-")
+          .replace(/[^\w\u4e00-\u9fa5-]/g, "") +
+          "-" +
+          Date.now().toString().slice(-4);
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const record = {
+        ...articleData,
+        updatedBy: state.userEmail,
+        updatedAt: todayStr
+      };
+
+
+      const currentList = getLocalArticles();
+      const idx = currentList.findIndex((a) => a.id === slugId);
+      if (idx >= 0) {
+        currentList[idx] = { id: slugId, ...record };
+      } else {
+        currentList.unshift({ id: slugId, ...record });
+      }
+      saveLocalArticles(currentList);
+      state.articles = currentList;
+      await syncLinkedArticlesOnTitleChange(slugId, oldTitle, articleData.title, todayStr);
+      await loadAllData();
+      state.selectedArticleId = slugId;
+      state.currentPage = "view";
+      renderAll();
+    }
+
+    async function deleteArticleFromStore(articleId) {
+
+      const nextList = getLocalArticles().filter((a) => a.id !== articleId);
+      saveLocalArticles(nextList);
+      await loadAllData();
+      state.selectedArticleId = state.articles[0]?.id || null;
+      state.currentPage = "category";
+      renderAll();
+    }
+
+    // =========================================================================
+    // 8. 權限檢查與「至少保留一位 Editor」防呆
+    // =========================================================================
+    function countEditors() {
+      return Object.values(state.roles).filter((r) => r.role === "editor").length;
+    }
+
+    async function upsertUserRole(emailRaw, newRole) {
+      hideSettingsWarning();
+      if (!isEditor()) return;
+      const accountKey = normalizeAccount(emailRaw);
+      if (!accountKey) return;
+
+      const currentEntry = state.roles[accountKey];
+      if (currentEntry?.role === "editor" && newRole !== "editor" && countEditors() <= 1) {
+        showSettingsWarning("系統至少需保留一位可編輯人員（Editor），無法將最後一位 Editor 降級。");
+        return;
+      }
+
+      const payload = {
+        key: accountKey,
+        account: accountKey,
+        role: newRole,
+        isCreator: Boolean(currentEntry?.isCreator || INITIAL_ROLES[accountKey]?.isCreator)
+      };
+
+
+      const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
+      saveLocalRoles(nextRoles);
+      await loadAllData();
+      renderAll();
+    }
+
+    async function removeUserRole(emailRaw) {
+      hideSettingsWarning();
+      if (!isEditor()) return;
+      const accountKey = normalizeAccount(emailRaw);
+      const target = state.roles[accountKey];
+      if (!target) return;
+
+      if (target.role === "editor" && countEditors() <= 1) {
+        showSettingsWarning("系統至少需保留一位可編輯人員（Editor），無法移除最後一位 Editor。");
+        return;
+      }
+
+
+      const nextRoles = { ...getLocalRoles() };
+      delete nextRoles[accountKey];
+      saveLocalRoles(nextRoles);
+      await loadAllData();
+      renderAll();
+    }
+
+    // =========================================================================
+    // 9. 登入與登出流程
+    // =========================================================================
+    async function enterAuthenticatedSession(accountKey, role, isCreator = false) {
+      state.userEmail = accountKey;
+      state.userRole = role;
+      hideLoginError();
+
+      await loadAllData();
+
+      el.loginScreen.classList.add("hidden");
+      el.appLayout.classList.remove("hidden");
+      el.loggedInNav.classList.remove("hidden");
+      el.currentUserEmail.textContent = state.userEmail;
+
+      const badgeLabel = isCreator ? "網站建立者 (Editor)" : "可編輯人員 (Editor)";
+      el.roleBadge.textContent = role === "editor" ? badgeLabel : "只能觀看 (Viewer)";
+      el.roleBadge.className = "badge " + role;
+      el.roleBadge.classList.remove("hidden");
+
+      el.btnNewArticle.classList.toggle("hidden", !isEditor());
+      el.btnSettingsView.classList.remove("hidden");
+      el.btnEditArticle.classList.toggle("hidden", !isEditor());
+      el.btnDeleteArticle.classList.toggle("hidden", !isEditor());
+
+      state.currentPage = "category";
+      renderAll();
+    }
+
+    async function handleAccountLogin(e) {
+      e.preventDefault();
+      hideLoginError();
+
+      try {
+        const inputAccount = normalizeAccount(el.loginAccountInput.value);
+        if (!inputAccount) {
+          showLoginError("請輸入工作帳號。");
+          return;
+        }
+
+        const matched = await resolveAccountRole(inputAccount);
+        if (!matched) {
+          showLoginError(`帳號 ${inputAccount} 尚未登錄於允許名單中，無法進入系統。`);
+          return;
+        }
+
+        const roleData = matched.data || {};
+        if (roleData.role !== "editor" && roleData.role !== "viewer") {
+          showLoginError("帳號權限設定異常，請聯繫管理員。");
+          return;
+        }
+
+        await enterAuthenticatedSession(matched.key, roleData.role, Boolean(roleData.isCreator));
+      } catch (err) {
+        showLoginError("登入時發生錯誤，請重新整理頁面後再試一次。");
+      }
+    }
+
+    // =========================================================================
+    // 10. 渲染畫面與維基頁面跳轉
+    // =========================================================================
+    function normalizeTags(raw) {
+      return raw
+        .split(/[\s,，]+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => (t.startsWith("#") ? t : "#" + t));
+    }
+
+    function getFilteredArticles() {
+      const q = state.searchQuery.trim().toLowerCase();
+      return state.articles.filter((a) => {
+        const matchCat = state.selectedCategory === "ALL" || a.category === state.selectedCategory;
+        const matchTag = !state.selectedTag || (a.tags || []).includes(state.selectedTag);
+        const plainContent = stripWikiSyntaxToPlainText(a.content || "");
+        const haystack = [a.title, a.category, ...(a.tags || []), plainContent].join(" ").toLowerCase();
+        const matchSearch = !q || haystack.includes(q);
+        return matchCat && matchTag && matchSearch;
+      });
+    }
+
+    function escapeHtml(str = "") {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // 僅解析指定的 Markdown 子集；所有使用者文字先跳脫，避免 HTML 注入。
+    function renderMarkdownInline(raw = "") {
+      const tokens = [];
+      const stash = (html) => {
+        const id = tokens.length;
+        tokens.push(html);
+        return `\uE000${id}\uE001`;
+      };
+      // 先保護行內程式碼，避免其中的語法被解析。
+      let text = String(raw).replace(/`([^`\n]+)`/g, (_, value) => stash(`<code>${escapeHtml(value)}</code>`));
+      text = escapeHtml(text);
+      text = text.replace(/\[\[([^\]\[|]+)\]\]/g, (full, title) => {
+        const targetTitle = title.trim();
+        if (!targetTitle) return full;
+        const found = state.articles.find(a => a.title.trim().toLowerCase() === targetTitle.toLowerCase());
+        if (found) {
+          return stash(`<span class="wiki-link" data-jump-id="${escapeHtml(found.id)}">${escapeHtml(targetTitle)}</span>`);
+        }
+        return stash(`<span class="wiki-link missing" data-missing-title="${escapeHtml(targetTitle)}" title="建立詞條：${escapeHtml(targetTitle)}">${escapeHtml(targetTitle)}?</span>`);
+      });
+      text = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+      text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
+      text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
+      text = text.replace(/__(.+?)__/g, '<u>$1</u>');
+      return text.replace(/\uE000(\d+)\uE001/g, (_, id) => tokens[Number(id)]);
+    }
+
+    function renderWikiContent(rawContent = "") {
+      const lines = String(rawContent).replace(/\r\n?/g, '\n').split('\n');
+      const html = [];
+      let listLevel = 0;
+      let hasOpenItem = false;
+      const closeList = () => {
+        while (listLevel > 0) {
+          if (hasOpenItem) html.push('</li>');
+          html.push('</ul>');
+          listLevel--;
+          hasOpenItem = listLevel > 0;
+        }
+      };
+      for (const line of lines) {
+        const list = line.match(/^( *)(- )(.+)$/);
+        // 僅支援頂層項目及前置兩個空格的第二層項目。
+        if (list && (list[1].length === 0 || list[1].length === 2)) {
+          const level = list[1].length === 2 ? 2 : 1;
+          if (level === 2 && listLevel === 0) {
+            closeList();
+            html.push(`<div>${renderMarkdownInline(line)}</div>`);
+            continue;
+          }
+          if (level > listLevel) {
+            html.push('<ul>');
+            listLevel++;
+          } else if (level < listLevel) {
+            html.push('</li></ul>');
+            listLevel--;
+            hasOpenItem = true;
+            html.push('</li>');
+          } else if (hasOpenItem) {
+            html.push('</li>');
+          }
+          html.push(`<li>${renderMarkdownInline(list[3])}`);
+          hasOpenItem = true;
+          continue;
+        }
+        closeList();
+        const heading = line.match(/^(#{1,3}) (.+)$/);
+        if (heading) {
+          const n = heading[1].length;
+          html.push(`<h${n}>${renderMarkdownInline(heading[2])}</h${n}>`);
+        } else if (line.trim()) {
+          html.push(`<div>${renderMarkdownInline(line)}</div>`);
+        } else {
+          html.push('<div class="markdown-blank-line"></div>');
+        }
+      }
+      closeList();
+      return html.join('');
+    }
+
+    function populateCategorySelect(selectedValue = "") {
+      el.inputCategory.innerHTML = "";
+      state.categories.forEach((cat) => {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = cat;
+        el.inputCategory.appendChild(opt);
+      });
+      if (selectedValue && state.categories.includes(selectedValue)) {
+        el.inputCategory.value = selectedValue;
+      } else if (state.categories.length > 0) {
+        el.inputCategory.value = state.categories[0];
+      }
+    }
+
+    function renderSidebar() {
+      const categories = ["ALL", ...state.categories];
+      el.categoryList.innerHTML = "";
+      categories.forEach((cat) => {
+        const btn = document.createElement("button");
+        btn.className = "filter-btn" + (state.selectedCategory === cat ? " active" : "");
+        btn.textContent = cat === "ALL" ? "全部" : cat;
+        btn.addEventListener("click", () => {
+          state.selectedCategory = cat;
+          state.currentPage = "category";
+          renderAll();
+        });
+        el.categoryList.appendChild(btn);
+      });
+
+      const allTags = [...new Set(state.articles.flatMap((a) => a.tags || []))];
+      el.tagCloud.innerHTML = "";
+      allTags.forEach((tag) => {
+        const chip = document.createElement("span");
+        chip.className = "tag-chip" + (state.selectedTag === tag ? " active" : "");
+        chip.textContent = tag;
+        chip.addEventListener("click", () => {
+          state.selectedTag = state.selectedTag === tag ? null : tag;
+          state.currentPage = "category";
+          renderAll();
+        });
+        el.tagCloud.appendChild(chip);
+      });
+    }
+
+    function renderCategoryOverview() {
+      const catLabel = state.selectedCategory === "ALL" ? "全部議題" : state.selectedCategory;
+      const items = getFilteredArticles();
+      el.categoryOverviewTitle.textContent = state.selectedTag
+        ? `${catLabel} · ${state.selectedTag}`
+        : catLabel;
+      el.categoryOverviewCount.textContent = `共 ${items.length} 篇`;
+      el.categoryTopicGrid.innerHTML = "";
+
+      if (items.length === 0) {
+        el.categoryTopicGrid.innerHTML = `<div class="empty-state">目前尚無符合的議題</div>`;
+        return;
+      }
+
+      items.forEach((art) => {
+        const snippetText = stripWikiSyntaxToPlainText(art.content || "");
+        const card = document.createElement("div");
+        card.className = "topic-card";
+        card.innerHTML = `
+          <h3 class="topic-card-title">${escapeHtml(art.title)}</h3>
+          <p class="topic-card-snippet">${escapeHtml(snippetText)}</p>
+          <div class="topic-card-meta">
+            <span>${escapeHtml(art.category || "未分類")}</span>
+            <span>${escapeHtml((art.tags || []).join(" "))}</span>
+          </div>
+        `;
+        card.addEventListener("click", () => {
+          state.selectedArticleId = art.id;
+          state.currentPage = "view";
+          renderAll();
+        });
+        el.categoryTopicGrid.appendChild(card);
+      });
+    }
+
+    function renderArticleView() {
+      const art = state.articles.find((a) => a.id === state.selectedArticleId) || state.articles[0];
+      if (!art) {
+        el.articleTitle.textContent = "目前尚無條目";
+        el.articleContent.textContent = isEditor() ? "請點擊上方「+ 新增條目」建立第一筆資料。" : "";
+        el.btnEditArticle.classList.add("hidden");
+        el.btnDeleteArticle.classList.add("hidden");
+        return;
+      }
+
+      state.selectedArticleId = art.id;
+      el.articleTitle.textContent = art.title;
+      el.articleCategory.textContent = art.category || "未分類";
+      el.articleTags.textContent = (art.tags || []).join(" ");
+      el.articleUpdated.textContent = `更新日期：${art.updatedAt || ""}（${art.updatedBy || ""}）`;
+      el.articleContent.innerHTML = renderWikiContent(art.content);
+
+      el.btnEditArticle.classList.toggle("hidden", !isEditor());
+      el.btnDeleteArticle.classList.toggle("hidden", !isEditor());
+
+      el.articleContent.querySelectorAll("[data-jump-id]").forEach((linkEl) => {
+        linkEl.addEventListener("click", () => {
+          state.selectedArticleId = linkEl.getAttribute("data-jump-id");
+          state.currentPage = "view";
+          renderAll();
+        });
+      });
+
+      el.articleContent.querySelectorAll("[data-missing-title]").forEach((missingEl) => {
+        missingEl.addEventListener("click", () => {
+          if (!isEditor()) return;
+          openEditorForm(null, missingEl.getAttribute("data-missing-title"));
+        });
+      });
+    }
+
+    function openEditorForm(articleObj = null, presetTitle = "") {
+      if (!isEditor()) return;
+      state.currentPage = "form";
+      if (articleObj) {
+        state.editingArticleId = articleObj.id;
+        state.originalEditingTitle = articleObj.title || "";
+        el.formHeading.textContent = "編輯條目";
+        el.inputTitle.value = articleObj.title;
+        populateCategorySelect(articleObj.category || state.categories[0]);
+        el.inputTags.value = (articleObj.tags || []).join(", ");
+        el.inputContent.value = articleObj.content || "";
+      } else {
+        state.editingArticleId = null;
+        state.originalEditingTitle = "";
+        el.formHeading.textContent = "新增條目";
+        el.inputTitle.value = presetTitle;
+        const defaultCat = state.selectedCategory !== "ALL" ? state.selectedCategory : state.categories[0];
+        populateCategorySelect(defaultCat);
+        el.inputTags.value = "";
+        el.inputContent.value = "";
+      }
+      renderAll();
+    }
+
+    function renderCategoriesTable() {
+      el.categoriesTableBody.innerHTML = "";
+      state.categories.forEach((cat) => {
+        const count = state.articles.filter((a) => a.category === cat).length;
+        const tr = document.createElement("tr");
+
+        const renameBtn = document.createElement("button");
+        renameBtn.textContent = "重新命名";
+        renameBtn.addEventListener("click", async () => {
+          const nextName = prompt(`請輸入「${cat}」的新分類名稱：`, cat);
+          if (nextName !== null) {
+            await renameCategory(cat, nextName);
+          }
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "danger";
+        delBtn.textContent = "刪除";
+        delBtn.disabled = state.categories.length <= 1;
+        delBtn.addEventListener("click", async () => {
+          if (confirm(`確定要刪除分類「${cat}」嗎？`)) {
+            await deleteCategory(cat);
+          }
+        });
+
+        tr.innerHTML = `
+          <td><strong>${escapeHtml(cat)}</strong></td>
+          <td>${count} 篇</td>
+          <td class="cell-cat-actions"></td>
+        `;
+        const actionWrap = document.createElement("div");
+        actionWrap.className = "inline-actions";
+        actionWrap.appendChild(renameBtn);
+        actionWrap.appendChild(delBtn);
+        tr.querySelector(".cell-cat-actions").appendChild(actionWrap);
+        el.categoriesTableBody.appendChild(tr);
+      });
+    }
+
+    function renderSettingsView() {
+      document.querySelectorAll(".editor-only-settings").forEach((block) => {
+        block.classList.toggle("hidden", !isEditor());
+      });
+      renderBackupSettings();
+      if (!isEditor()) return;
+
+      renderCategoriesTable();
+
+      const entries = Object.entries(state.roles).map(([key, val]) => ({
+        ...val,
+        account: normalizeAccount(val?.account || val?.email || key)
+      }));
+      const totalEditors = countEditors();
+      el.rolesTableBody.innerHTML = "";
+
+      entries.forEach((entry) => {
+        const tr = document.createElement("tr");
+        const isLastEditor = entry.role === "editor" && totalEditors <= 1;
+
+        const selectEl = document.createElement("select");
+        selectEl.innerHTML = `
+          <option value="editor" ${entry.role === "editor" ? "selected" : ""}>可編輯 (Editor)</option>
+          <option value="viewer" ${entry.role === "viewer" ? "selected" : ""}>只能觀看 (Viewer)</option>
+        `;
+        selectEl.addEventListener("change", () => upsertUserRole(entry.account, selectEl.value));
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "danger";
+        delBtn.textContent = "移除";
+        delBtn.disabled = isLastEditor;
+        delBtn.addEventListener("click", () => removeUserRole(entry.account));
+
+        const roleText = entry.role === "editor"
+          ? (entry.isCreator ? "網站建立者 (Editor)" : "Editor")
+          : "Viewer";
+
+        tr.innerHTML = `
+          <td>${escapeHtml(entry.account)}</td>
+          <td><span class="badge ${entry.role}">${roleText}</span></td>
+          <td class="cell-switch"></td>
+          <td class="cell-del"></td>
+        `;
+        tr.querySelector(".cell-switch").appendChild(selectEl);
+        tr.querySelector(".cell-del").appendChild(delBtn);
+        el.rolesTableBody.appendChild(tr);
+      });
+    }
+
+    function renderAll() {
+      el.categoryMode.classList.toggle("hidden", state.currentPage !== "category");
+      el.viewMode.classList.toggle("hidden", state.currentPage !== "view");
+      el.editorMode.classList.toggle("hidden", state.currentPage !== "form");
+      el.settingsMode.classList.toggle("hidden", state.currentPage !== "settings");
+
+      renderSidebar();
+      if (state.currentPage === "category") renderCategoryOverview();
+      if (state.currentPage === "view") renderArticleView();
+      if (state.currentPage === "settings") renderSettingsView();
+    }
+
+    // =========================================================================
+    // 手動 JSON 備份／還原：僅使用目前瀏覽器的本機資料。
+    // =========================================================================
+    const backupUI = Object.fromEntries([
+      "Settings", "Source", "Export", "File", "Mode", "Roles", "Preview",
+      "Review", "Summary", "Before", "Saved", "Apply", "Status"
+    ].map(name => [name, document.getElementById("backup" + name)]));
+    const BACKUP_FORMAT = "amethyst-wiki-backup";
+    const BACKUP_VERSION = 1;
+    const BACKUP_FILE_LIMIT = 20 * 1024 * 1024;
+    let backupReview = null;
+    let backupBusy = false;
+
+    const isOwner = () => isEditor() && Boolean(state.roles[state.userEmail]?.isCreator);
+
+    function backupSource() { return "local"; }
+
+    function backupSourceLabel() {
+      return "目前資料來源：本機瀏覽器（不會同步至其他裝置）";
+    }
+
+    function backupStatus(message = "", error = false) {
+      backupUI.Status.textContent = message;
+      backupUI.Status.classList.toggle("hidden", !message);
+      backupUI.Status.classList.toggle("error", error);
+      backupUI.Status.classList.toggle("warn", !error);
+    }
+
+    function resetBackupReview() {
+      backupReview = null;
+      backupUI.Review.classList.add("hidden");
+      backupUI.Saved.checked = false;
+      backupUI.Saved.disabled = true;
+      backupUI.Apply.disabled = true;
+    }
+
+    function renderBackupSettings() {
+      backupUI.Source.textContent = backupSourceLabel();
+      if (!isEditor()) {
+        resetBackupReview();
+        backupUI.File.value = "";
+        backupUI.Roles.checked = false;
+        backupStatus();
+      }
+      if (!isOwner()) backupUI.Roles.checked = false;
+      backupUI.Roles.disabled = backupBusy || !isOwner();
+      backupUI.Export.disabled = backupBusy;
+      backupUI.Preview.disabled = backupBusy;
+    }
+
+    function setBackupBusy(busy) {
+      backupBusy = busy;
+      for (const name of ["Export", "File", "Mode", "Roles", "Preview", "Before"]) {
+        backupUI[name].disabled = busy;
+      }
+      backupUI.Roles.disabled = busy || !isOwner();
+      backupUI.Saved.disabled = busy || !backupReview?.downloadStarted;
+      backupUI.Apply.disabled = busy || !backupReview?.downloadStarted || !backupUI.Saved.checked;
+      // Avoid changing records and session in this tab while a backup operation is pending.
+      for (const node of document.querySelectorAll(".topbar, .sidebar, #settingsMode > .settings-block:not(#backupSettings)")) {
+        node.inert = busy;
+      }
+    }
+
+    function backupSession() {
+      if (!isEditor() || !state.userEmail) throw new Error("只有 Editor 可以執行備份與還原。");
+      return { account: state.userEmail, source: backupSource() };
+    }
+
+    function assertBackupSession(session) {
+      if (!isEditor() || state.userEmail !== session.account) throw new Error("登入狀態已變更，請重新操作。");
+      if (backupSource() !== session.source) {
+        throw new Error("登入狀態或儲存來源已變更，請重新操作。");
+      }
+    }
+
+    function backupIsObject(value) {
+      return value !== null && typeof value === "object" && !Array.isArray(value);
+    }
+
+    function backupString(value, name, allowEmpty = false) {
+      if (typeof value !== "string" || (!allowEmpty && !value.trim())) {
+        throw new Error(name + "格式錯誤。");
+      }
+      return value;
+    }
+
+    function backupId(value, name) {
+      const id = backupString(value, name);
+      if (id !== id.trim() || id === "." || id === ".." || id.includes("/") ||
+          /^__.*__$/.test(id) || Object.prototype.hasOwnProperty.call(Object.prototype, id) ||
+          new TextEncoder().encode(id).length > 1500) {
+        throw new Error(name + "不符合資料 ID 規格。");
+      }
+      return id;
+    }
+
+    function backupTimestamp(value) {
+      if (!backupIsObject(value) ||
+          !Number.isInteger(value.seconds) || value.seconds < -62135596800 || value.seconds > 253402300799 ||
+          !Number.isInteger(value.nanoseconds) || value.nanoseconds < 0 || value.nanoseconds >= 1000000000) {
+        throw new Error("條目伺服器時間格式錯誤。");
+      }
+      return { seconds: value.seconds, nanoseconds: value.nanoseconds };
+    }
+
+    // Whitelist the fields used by this application. Never apply arbitrary JSON to the database.
+    function validateBackupData(data) {
+      if (!backupIsObject(data) || !Array.isArray(data.articles) ||
+          !Array.isArray(data.categories) || !Array.isArray(data.roles)) {
+        throw new Error("備份必須包含 articles、categories、roles 三組資料。");
+      }
+      const ids = new Set();
+      const articles = data.articles.map((item, i) => {
+        const name = "第 " + (i + 1) + " 篇條目";
+        if (!backupIsObject(item)) throw new Error(name + "格式錯誤。");
+        const id = backupId(item.id, name + " ID");
+        if (ids.has(id)) throw new Error("備份中有重複的條目 ID：" + id);
+        ids.add(id);
+        if (!Array.isArray(item.tags)) throw new Error(name + "標籤格式錯誤。");
+        const record = {
+          id,
+          title: backupString(item.title, name + "標題"),
+          category: backupString(item.category, name + "分類"),
+          tags: item.tags.map(tag => backupString(tag, "標籤")),
+          content: backupString(item.content, name + "內容", true)
+        };
+        for (const key of ["updatedBy", "updatedAt"]) {
+          if (item[key] !== undefined) record[key] = backupString(item[key], name + key, true);
+        }
+        if (item.serverUpdatedAt !== undefined) record.serverUpdatedAt = backupTimestamp(item.serverUpdatedAt);
+        return record;
+      });
+      const categories = data.categories.map(name => backupString(name, "分類"));
+      // Existing backups can still be exported even if older categories exceed the new limits.
+      if (!categories.length || categories.some(name => name !== name.trim() || name === "ALL") ||
+          new Set(categories).size !== categories.length) {
+        throw new Error("分類清單必須非空、無重複，且不得使用系統保留名稱 ALL。");
+      }
+      if (articles.some(item => !categories.includes(item.category))) {
+        throw new Error("備份中有條目引用不存在的分類。");
+      }
+      const roleIds = new Set();
+      const roles = data.roles.map(item => {
+        if (!backupIsObject(item)) throw new Error("人員權限格式錯誤。");
+        const key = backupId(item.key, "工作帳號");
+        if (key !== normalizeAccount(key) || item.account !== key ||
+            !["editor", "viewer"].includes(item.role) ||
+            (item.isCreator !== undefined && typeof item.isCreator !== "boolean") ||
+            roleIds.has(key)) {
+          throw new Error("人員權限資料不正確或帳號重複：" + key);
+        }
+        roleIds.add(key);
+        return { key, account: key, role: item.role, isCreator: Boolean(item.isCreator) };
+      });
+      if (!roles.some(item => item.role === "editor")) throw new Error("備份至少需保留一名 Editor。");
+      return { articles, categories, roles };
+    }
+
+    function makeBackup(data, source) {
+      return {
+        format: BACKUP_FORMAT,
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        source,
+        data: validateBackupData(data)
+      };
+    }
+
+    function parseBackup(text) {
+      let raw;
+      try { raw = JSON.parse(text.replace(/^\uFEFF/, "")); }
+      catch { throw new Error("檔案不是有效的 JSON。"); }
+      if (!backupIsObject(raw) || raw.format !== BACKUP_FORMAT || raw.version !== BACKUP_VERSION ||
+          !["local", "firestore"].includes(raw.source) ||
+          typeof raw.exportedAt !== "string" || !Number.isFinite(Date.parse(raw.exportedAt))) {
+        throw new Error("不是本資料庫支援的備份格式或版本。");
+      }
+      return { exportedAt: raw.exportedAt, source: raw.source, data: validateBackupData(raw.data) };
+    }
+
+    async function readBackupSnapshot(session) {
+      assertBackupSession(session);
+      let articles = getLocalArticles();
+      let roles = Object.values(getLocalRoles());
+      let categories = getLocalCategories();
+      if (!Array.isArray(categories) || !Array.isArray(articles) ||
+          categories.some(name => typeof name !== "string") ||
+          articles.some(item => !backupIsObject(item) || typeof item.category !== "string")) {
+        throw new Error("現有資料格式錯誤，未執行匯出或匯入。");
+      }
+      categories = mergeCategoriesWithArticles(categories, articles);
+      const snapshot = makeBackup({ articles, categories, roles }, session.source);
+      assertBackupSession(session);
+      if (!snapshot.data.roles.some(item => item.key === session.account && item.role === "editor")) {
+        throw new Error("資料來源中的帳號已非 Editor，請重新登入。");
+      }
+      return snapshot;
+    }
+
+    function downloadBackup(snapshot, prefix = "紫晶設計資料庫_備份") {
+      const json = JSON.stringify(snapshot, null, 2);
+      if (new TextEncoder().encode(json).length > BACKUP_FILE_LIMIT) {
+        throw new Error("備份超過目前支援的 20 MB 上限，請先減少備份資料量。");
+      }
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = prefix + "_" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
+
+    function planBackupImport(current, incoming, mode, restoreRoles, account) {
+      if (restoreRoles && !isOwner()) throw new Error("只有網站建立者可以還原人員權限。");
+      let articles, categories, roles;
+      let skipped = 0;
+      if (mode === "replace") {
+        articles = incoming.articles;
+        categories = incoming.categories;
+        roles = restoreRoles ? incoming.roles : current.roles;
+      } else if (mode === "merge") {
+        articles = [...current.articles];
+        const ids = new Set(articles.map(item => item.id));
+        const titles = new Set(articles.map(item => item.title.trim().toLowerCase()));
+        for (const item of incoming.articles) {
+          const titleKey = item.title.trim().toLowerCase();
+          if (ids.has(item.id) || titles.has(titleKey)) {
+            skipped++;
+            continue;
+          }
+          articles.push(item);
+          ids.add(item.id);
+          titles.add(titleKey);
+        }
+        categories = [...new Set([...current.categories, ...incoming.categories])];
+        const roleKeys = new Set(current.roles.map(item => item.key));
+        roles = restoreRoles
+          ? [...current.roles, ...incoming.roles.filter(item => !roleKeys.has(item.key))]
+          : current.roles;
+      } else {
+        throw new Error("無效的還原方式。");
+      }
+      if (restoreRoles) {
+        const creator = current.roles.find(item => item.key === account && item.isCreator);
+        if (!creator) throw new Error("目前帳號不是網站建立者。");
+        roles = [{...creator, role: "editor"}, ...roles.filter(item => item.key !== account)
+          .map(item => ({...item, isCreator: false}))];
+      }
+      const next = validateBackupData({ articles, categories, roles });
+      if (!next.roles.some(item => item.key === account && item.role === "editor")) {
+        throw new Error("還原後目前登入帳號將失去 Editor 權限，請取消人員權限還原或選擇其他備份。");
+      }
+      const changes = (before, after, getId) => {
+        const oldMap = new Map(before.map(item => [getId(item), item]));
+        const newMap = new Map(after.map(item => [getId(item), item]));
+        return {
+          add: after.filter(item => !oldMap.has(getId(item))).length,
+          update: after.filter(item => oldMap.has(getId(item)) && JSON.stringify(item) !== JSON.stringify(oldMap.get(getId(item)))).length,
+          remove: before.filter(item => !newMap.has(getId(item))).length
+        };
+      };
+      return {
+        next, skipped,
+        articles: changes(current.articles, next.articles, a => a.id),
+        categories: changes(current.categories, next.categories, a => a),
+        roles: changes(current.roles, next.roles, a => a.key)
+      };
+    }
+
+    function snapshotFingerprint(data) {
+      // 比對預覽後是否有資料異動。
+      return JSON.stringify({
+        articles: [...data.articles].sort((a, b) => a.id.localeCompare(b.id)),
+        categories: data.categories,
+        roles: [...data.roles].sort((a, b) => a.key.localeCompare(b.key))
+      });
+    }
+
+    function persistLocalBackup(next) {
+      const changes = [
+        [STORAGE_KEYS.articles, JSON.stringify(next.articles)],
+        [STORAGE_KEYS.categories, JSON.stringify(next.categories)],
+        [STORAGE_KEYS.roles, JSON.stringify(Object.fromEntries(next.roles.map(item => [item.key, item])))]
+      ];
+      const prior = changes.map(([key]) => [key, localStorage.getItem(key)]);
+      const written = [];
+      try {
+        for (const [key, value] of changes) {
+          localStorage.setItem(key, value);
+          written.push(key);
+        }
+      } catch (err) {
+        try {
+          for (const [key, value] of prior) {
+            if (!written.includes(key)) continue;
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
+          }
+        } catch {
+          throw new Error("本機儲存失敗，且無法完整回復；請使用還原前備份。");
+        }
+        throw new Error("本機儲存失敗，原有資料已保留。請檢查瀏覽器儲存空間。");
+      }
+    }
+
+    function backupError(err) {
+      return err?.message || "操作失敗。";
+    }
+
+    backupUI.Export.addEventListener("click", async () => {
+      if (backupBusy) return;
+      try {
+        const session = backupSession();
+        setBackupBusy(true);
+        backupStatus("正在讀取目前資料來源…");
+        const snapshot = await readBackupSnapshot(session);
+        downloadBackup(snapshot);
+        backupStatus("已送出 JSON 下載（" + snapshot.data.articles.length + " 篇條目、" +
+          snapshot.data.categories.length + " 個分類、" + snapshot.data.roles.length + " 名人員）。請確認檔案已儲存。");
+      } catch (err) { backupStatus(backupError(err), true); }
+      finally { setBackupBusy(false); }
+    });
+
+    for (const name of ["File", "Mode", "Roles"]) {
+      backupUI[name].addEventListener("change", () => { resetBackupReview(); backupStatus(); });
+    }
+
+    backupUI.Preview.addEventListener("click", async () => {
+      if (backupBusy) return;
+      resetBackupReview();
+      try {
+        const session = backupSession();
+        const file = backupUI.File.files[0];
+        if (!file) throw new Error("請先選擇 JSON 備份檔。");
+        if (file.size > BACKUP_FILE_LIMIT) throw new Error("備份檔案不可超過 20 MB。");
+        setBackupBusy(true);
+        backupStatus("正在驗證備份並比對現有資料…");
+        const incoming = parseBackup(await file.text());
+        const current = await readBackupSnapshot(session);
+        const mode = backupUI.Mode.value;
+        const roles = isOwner() && backupUI.Roles.checked;
+        const plan = planBackupImport(current.data, incoming.data, mode, roles, session.account);
+        backupReview = { session, current, incoming, plan, mode, roles, downloadStarted: false };
+        const describe = (label, change) => label + "：新增 " + change.add + "／更新 " + change.update + "／移除 " + change.remove;
+        backupUI.Summary.textContent = [
+          "備份時間：" + new Date(incoming.exportedAt).toLocaleString("zh-TW"),
+          "檔案來源：" + (incoming.source === "firestore" ? "Firestore" : "本機"),
+          "匯入目標：" + backupSourceLabel().replace("目前資料來源：", ""),
+          describe("條目", plan.articles) + (plan.skipped ? "（略過重複 ID 或標題 " + plan.skipped + " 篇）" : ""),
+          describe("分類", plan.categories),
+          roles ? describe("人員", plan.roles) : "人員權限：維持現狀",
+          "還原後共 " + plan.next.articles.length + " 篇條目、" + plan.next.categories.length + " 個分類、" + plan.next.roles.length + " 名人員。"
+        ].join("\n");
+        backupUI.Review.classList.remove("hidden");
+        backupStatus("格式檢查通過，請先下載還原前備份。尚未變更資料。");
+      } catch (err) { backupStatus(backupError(err), true); }
+      finally { setBackupBusy(false); }
+    });
+
+    backupUI.Before.addEventListener("click", () => {
+      if (backupBusy || !backupReview) return;
+      try {
+        assertBackupSession(backupReview.session);
+        downloadBackup(backupReview.current, "紫晶設計資料庫_還原前備份");
+        backupReview.downloadStarted = true;
+        backupUI.Saved.disabled = false;
+        backupStatus("請確認還原前備份已成功下載並保存在安全位置。");
+      } catch (err) { backupStatus(backupError(err), true); }
+    });
+
+    backupUI.Saved.addEventListener("change", () => {
+      backupUI.Apply.disabled = backupBusy || !backupReview?.downloadStarted || !backupUI.Saved.checked;
+    });
+
+    backupUI.Apply.addEventListener("click", async () => {
+      if (backupBusy || !backupReview?.downloadStarted || !backupUI.Saved.checked) return;
+      const review = backupReview;
+      try {
+        assertBackupSession(review.session);
+        if (!confirm(review.mode === "replace"
+          ? "完整還原會覆蓋備份中的資料並移除備份未包含的現有條目與分類。確定執行？"
+          : "確定合併匯入？重複條目不會覆蓋。")) return;
+        if (review.roles && !confirm("你已選擇同時還原人員權限。確定變更人員權限？")) return;
+        setBackupBusy(true);
+        backupStatus("正在確認資料沒有異動並執行匯入…");
+        const fresh = await readBackupSnapshot(review.session);
+        if (snapshotFingerprint(fresh.data) !== snapshotFingerprint(review.current.data)) {
+          resetBackupReview();
+          throw new Error("資料在預覽後已變更，為避免覆蓋新資料，請重新檢查並下載備份。");
+        }
+        assertBackupSession(review.session);
+        persistLocalBackup(review.plan.next);
+        assertBackupSession(review.session);
+        const next = review.plan.next;
+        state.articles = next.articles;
+        state.categories = next.categories;
+        state.roles = Object.fromEntries(next.roles.map(item => [item.key, item]));
+        state.selectedArticleId = state.articles.find(a => a.id === state.selectedArticleId)?.id || state.articles[0]?.id || null;
+        if (!state.categories.includes(state.selectedCategory)) state.selectedCategory = "ALL";
+        if (!state.articles.some(a => a.tags.includes(state.selectedTag))) state.selectedTag = null;
+        resetBackupReview();
+        backupUI.File.value = "";
+        backupUI.Mode.value = "merge";
+        backupUI.Roles.checked = false;
+        renderAll();
+        backupStatus("匯入完成，現有 " + next.articles.length + " 篇條目、" + next.categories.length + " 個分類、" + next.roles.length + " 名人員。");
+      } catch (err) { backupStatus(backupError(err), true); }
+      finally { setBackupBusy(false); }
+    });
+
+
+    // 11. 事件監聽
+    // =========================================================================
+    window.addEventListener("unhandledrejection", (event) => {
+      if (event.reason?.name === "QuotaExceededError" || event.reason?.name === "SecurityError") {
+        event.preventDefault();
+        alert("本機資料儲存失敗，請檢查瀏覽器儲存空間與設定後再試。");
+      }
+    });
+    el.loginForm.addEventListener("submit", handleAccountLogin);
+
+    el.btnLogout.addEventListener("click", () => {
+      state.userEmail = null;
+      state.userRole = null;
+      resetBackupReview();
+      backupUI.File.value = "";
+      backupUI.Roles.checked = false;
+      backupStatus();
+      el.loginAccountInput.value = "";
+      el.appLayout.classList.add("hidden");
+      el.loggedInNav.classList.add("hidden");
+      el.roleBadge.classList.add("hidden");
+      el.loginScreen.classList.remove("hidden");
+    });
+
+    el.btnWikiView.addEventListener("click", () => {
+      state.currentPage = "category";
+      renderAll();
+    });
+
+    el.btnBackToCategory.addEventListener("click", () => {
+      state.currentPage = "category";
+      renderAll();
+    });
+
+    document.getElementById("brandHome").addEventListener("click", () => {
+      if (!state.userEmail) return;
+      state.selectedCategory = "ALL";
+      state.selectedTag = null;
+      state.currentPage = "category";
+      renderAll();
+    });
+
+    el.btnNewArticle.addEventListener("click", () => openEditorForm(null));
+
+    el.btnEditArticle.addEventListener("click", () => {
+      const current = state.articles.find((a) => a.id === state.selectedArticleId);
+      if (current) openEditorForm(current);
+    });
+
+    el.btnDeleteArticle.addEventListener("click", async () => {
+      if (!isEditor() || !state.selectedArticleId) return;
+      if (confirm("確定要刪除此條目嗎？")) {
+        await deleteArticleFromStore(state.selectedArticleId);
+      }
+    });
+
+    el.btnCancelEdit.addEventListener("click", () => {
+      state.currentPage = "category";
+      renderAll();
+    });
+
+    el.btnSaveArticle.addEventListener("click", async () => {
+      if (!isEditor()) return;
+      const title = el.inputTitle.value.trim();
+      const content = el.inputContent.value.trim();
+      if (!title || !content) {
+        alert("請填寫標題與內容。");
+        return;
+      }
+      await saveArticleToStore(
+        {
+          title,
+          category: el.inputCategory.value,
+          tags: normalizeTags(el.inputTags.value),
+          content
+        },
+        state.editingArticleId,
+        state.originalEditingTitle
+      );
+    });
+
+    el.btnSettingsView.addEventListener("click", () => {
+      hideCategoryWarning();
+      hideSettingsWarning();
+      state.currentPage = "settings";
+      renderAll();
+    });
+
+    el.addCategoryForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await addCategory(el.newCategoryName.value);
+      el.newCategoryName.value = "";
+    });
+
+    el.addUserForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await upsertUserRole(el.newUserEmail.value, el.newUserRole.value);
+      el.newUserEmail.value = "";
+    });
+
+    el.searchInput.addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      renderAll();
+    });
+  </script>
+
+  <script type="module">
+  // Import the functions you need from the SDKs you need
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
+
+  // Your web app's Firebase configuration
+  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+  const firebaseConfig = {
+    apiKey: "AIzaSyBxqlhq3o7-tHxglZGVNktnWWDhE7KC0W8",
+    authDomain: "amedatabase-11067.firebaseapp.com",
+    projectId: "amedatabase-11067",
+    storageBucket: "amedatabase-11067.firebasestorage.app",
+    messagingSenderId: "105412924765",
+    appId: "1:105412924765:web:bf3a47923dd3b2b831c4b4",
+    measurementId: "G-VL8VZVNPFP"
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const analytics = getAnalytics(app);
+</script>
+</body>
+</html>
