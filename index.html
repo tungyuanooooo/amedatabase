@@ -141,7 +141,7 @@
         <div class="settings-block editor-only-settings">
           <h2 class="section-heading">人員權限管理</h2>
           <p class="section-desc">
-            可編輯人員（<code>editor</code>）可在此切換他人權限。請使用完整 Google 電子郵件；本機名單不會同步至 Firebase。
+            可編輯人員（<code>editor</code>）可在此切換他人權限。請使用完整 Google 電子郵件；權限與資料皆會同步至 Firebase Cloud Firestore。
           </p>
           <div id="settingsAlert" class="alert warn hidden"></div>
 
@@ -280,7 +280,7 @@
   </main>
 
   <script>
-    // Firebase Web SDK 設定（只使用 Authentication）
+    // Firebase Web SDK 設定（Authentication + Cloud Firestore）
     const FIREBASE_CONFIG = {
       apiKey: "AIzaSyBxqlhq3o7-tHxglZGVNktnWWDhE7KC0W8",
       authDomain: "amedatabase-11067.firebaseapp.com",
@@ -559,13 +559,81 @@
     }
 
     // =========================================================================
-    // 7. 資料讀取與儲存（本機）
+    // 7. 資料讀取與儲存（Cloud Firestore；以 email 為 users 文件 ID）
     // =========================================================================
-    async function loadAllData() {
+    function isFirestoreReady() {
+      return Boolean(firestoreDB && fsSDK);
+    }
 
-      state.articles = getLocalArticles();
-      state.roles = getLocalRoles();
-      state.categories = mergeCategoriesWithArticles(getLocalCategories(), state.articles);
+    async function fetchRolesFromFirestore() {
+      const snap = await fsSDK.getDocs(fsSDK.collection(firestoreDB, "users"));
+      const map = Object.create(null);
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() || {};
+        const key = normalizeAccount(d.account || d.email || docSnap.id);
+        if (!isFullEmail(key)) return;
+        map[key] = {
+          key,
+          account: key,
+          role: d.role === "editor" ? "editor" : "viewer",
+          isCreator: Boolean(d.isCreator || key === OWNER_EMAIL)
+        };
+      });
+      if (!map[OWNER_EMAIL]) {
+        map[OWNER_EMAIL] = { ...INITIAL_ROLES[OWNER_EMAIL] };
+      }
+      return map;
+    }
+
+    async function fetchArticlesFromFirestore() {
+      const snap = await fsSDK.getDocs(fsSDK.collection(firestoreDB, "articles"));
+      const list = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() || {};
+        list.push({
+          id: docSnap.id,
+          title: typeof d.title === "string" ? d.title : "",
+          category: typeof d.category === "string" ? d.category : "",
+          tags: Array.isArray(d.tags) ? d.tags : [],
+          content: typeof d.content === "string" ? d.content : "",
+          updatedBy: typeof d.updatedBy === "string" ? d.updatedBy : "",
+          updatedAt: typeof d.updatedAt === "string" ? d.updatedAt : ""
+        });
+      });
+      list.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+      return list;
+    }
+
+    async function fetchCategoriesFromFirestore() {
+      const ref = fsSDK.doc(firestoreDB, "categories", "default");
+      const snap = await fsSDK.getDoc(ref);
+      if (snap.exists()) {
+        const list = snap.data()?.list;
+        if (Array.isArray(list) && list.length > 0) {
+          return list.map((c) => String(c).trim()).filter(Boolean);
+        }
+      }
+      return [...DEFAULT_CATEGORIES];
+    }
+
+    async function persistCategoriesToFirestore(cleanList) {
+      await fsSDK.setDoc(fsSDK.doc(firestoreDB, "categories", "default"), { list: cleanList });
+    }
+    async function loadAllData() {
+      if (isFirestoreReady()) {
+        const [articles, roles, baseCategories] = await Promise.all([
+          fetchArticlesFromFirestore(),
+          fetchRolesFromFirestore(),
+          fetchCategoriesFromFirestore()
+        ]);
+        state.articles = articles;
+        state.roles = roles;
+        state.categories = mergeCategoriesWithArticles(baseCategories, articles);
+      } else {
+        state.articles = getLocalArticles();
+        state.roles = getLocalRoles();
+        state.categories = mergeCategoriesWithArticles(getLocalCategories(), state.articles);
+      }
       if (!state.selectedArticleId && state.articles.length > 0) {
         state.selectedArticleId = state.articles[0].id;
       }
@@ -574,8 +642,11 @@
     async function persistCategories(nextCategories) {
       const cleanList = [...new Set(nextCategories.map((c) => c.trim()).filter(Boolean))];
       state.categories = cleanList;
-
-      saveLocalCategories(cleanList);
+      if (isFirestoreReady()) {
+        await persistCategoriesToFirestore(cleanList);
+      } else {
+        saveLocalCategories(cleanList);
+      }
     }
 
     async function addCategory(rawName) {
@@ -610,20 +681,30 @@
       const todayStr = new Date().toISOString().slice(0, 10);
       const affectedArticles = state.articles.filter((a) => a.category === oldName);
 
-      for (const art of affectedArticles) {
-        const updatedArt = {
-          ...art,
-          category: newName,
-          updatedBy: state.userEmail,
-          updatedAt: todayStr
-        };
-
-
-        const localList = getLocalArticles();
-        const idx = localList.findIndex((x) => x.id === art.id);
-        if (idx >= 0) {
-          localList[idx] = updatedArt;
-          saveLocalArticles(localList);
+      if (isFirestoreReady() && affectedArticles.length > 0) {
+        const batch = fsSDK.writeBatch(firestoreDB);
+        for (const art of affectedArticles) {
+          batch.update(fsSDK.doc(firestoreDB, "articles", art.id), {
+            category: newName,
+            updatedBy: state.userEmail,
+            updatedAt: todayStr
+          });
+        }
+        await batch.commit();
+      } else {
+        for (const art of affectedArticles) {
+          const updatedArt = {
+            ...art,
+            category: newName,
+            updatedBy: state.userEmail,
+            updatedAt: todayStr
+          };
+          const localList = getLocalArticles();
+          const idx = localList.findIndex((x) => x.id === art.id);
+          if (idx >= 0) {
+            localList[idx] = updatedArt;
+            saveLocalArticles(localList);
+          }
         }
       }
 
@@ -671,22 +752,37 @@
         (a) => a.id !== targetId && typeof a.content === "string" && a.content.includes("[[")
       );
 
-      for (const item of affected) {
-        const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
-        if (updatedContent !== item.content) {
-          const nextItem = {
-            ...item,
-            content: updatedContent,
-            updatedBy: state.userEmail,
-            updatedAt: todayStr
-          };
-
-
-          const localList = getLocalArticles();
-          const idx = localList.findIndex((x) => x.id === item.id);
-          if (idx >= 0) {
-            localList[idx] = nextItem;
-            saveLocalArticles(localList);
+      if (isFirestoreReady()) {
+        const batch = fsSDK.writeBatch(firestoreDB);
+        let changed = 0;
+        for (const item of affected) {
+          const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
+          if (updatedContent !== item.content) {
+            batch.update(fsSDK.doc(firestoreDB, "articles", item.id), {
+              content: updatedContent,
+              updatedBy: state.userEmail,
+              updatedAt: todayStr
+            });
+            changed++;
+          }
+        }
+        if (changed > 0) await batch.commit();
+      } else {
+        for (const item of affected) {
+          const updatedContent = rewriteWikiLinksInContent(item.content, cleanOld, cleanNew);
+          if (updatedContent !== item.content) {
+            const nextItem = {
+              ...item,
+              content: updatedContent,
+              updatedBy: state.userEmail,
+              updatedAt: todayStr
+            };
+            const localList = getLocalArticles();
+            const idx = localList.findIndex((x) => x.id === item.id);
+            if (idx >= 0) {
+              localList[idx] = nextItem;
+              saveLocalArticles(localList);
+            }
           }
         }
       }
@@ -711,15 +807,19 @@
       };
 
 
-      const currentList = getLocalArticles();
-      const idx = currentList.findIndex((a) => a.id === slugId);
-      if (idx >= 0) {
-        currentList[idx] = { id: slugId, ...record };
+      if (isFirestoreReady()) {
+        await fsSDK.setDoc(fsSDK.doc(firestoreDB, "articles", slugId), record);
       } else {
-        currentList.unshift({ id: slugId, ...record });
+        const currentList = getLocalArticles();
+        const idx = currentList.findIndex((a) => a.id === slugId);
+        if (idx >= 0) {
+          currentList[idx] = { id: slugId, ...record };
+        } else {
+          currentList.unshift({ id: slugId, ...record });
+        }
+        saveLocalArticles(currentList);
+        state.articles = currentList;
       }
-      saveLocalArticles(currentList);
-      state.articles = currentList;
       await syncLinkedArticlesOnTitleChange(slugId, oldTitle, articleData.title, todayStr);
       await loadAllData();
       state.selectedArticleId = slugId;
@@ -728,9 +828,12 @@
     }
 
     async function deleteArticleFromStore(articleId) {
-
-      const nextList = getLocalArticles().filter((a) => a.id !== articleId);
-      saveLocalArticles(nextList);
+      if (isFirestoreReady()) {
+        await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "articles", articleId));
+      } else {
+        const nextList = getLocalArticles().filter((a) => a.id !== articleId);
+        saveLocalArticles(nextList);
+      }
       await loadAllData();
       state.selectedArticleId = state.articles[0]?.id || null;
       state.currentPage = "category";
@@ -775,8 +878,12 @@
       };
 
 
-      const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
-      saveLocalRoles(nextRoles);
+      if (isFirestoreReady()) {
+        await fsSDK.setDoc(fsSDK.doc(firestoreDB, "users", accountKey), payload, { merge: true });
+      } else {
+        const nextRoles = { ...getLocalRoles(), [accountKey]: payload };
+        saveLocalRoles(nextRoles);
+      }
       await loadAllData();
       renderAll();
     }
@@ -798,9 +905,13 @@
       }
 
 
-      const nextRoles = { ...getLocalRoles() };
-      delete nextRoles[accountKey];
-      saveLocalRoles(nextRoles);
+      if (isFirestoreReady()) {
+        await fsSDK.deleteDoc(fsSDK.doc(firestoreDB, "users", accountKey));
+      } else {
+        const nextRoles = { ...getLocalRoles() };
+        delete nextRoles[accountKey];
+        saveLocalRoles(nextRoles);
+      }
       await loadAllData();
       renderAll();
     }
@@ -811,6 +922,8 @@
     let firebaseAuth = null;
     let authSDK = null;
     let googleProvider = null;
+    let firestoreDB = null;
+    let fsSDK = null;
     let authReady = false;
     let authBusy = false;
     let authChecking = true;
@@ -912,9 +1025,22 @@
           await rejectVerifiedSession("請使用已驗證電子郵件的 Google 帳號登入。", epoch);
           return;
         }
-        const roleData = getLocalRoles()[account];
+        let roleData = null;
+        if (account === OWNER_EMAIL) {
+          roleData = { ...INITIAL_ROLES[OWNER_EMAIL] };
+        } else if (isFirestoreReady()) {
+          const roleSnap = await fsSDK.getDoc(fsSDK.doc(firestoreDB, "users", account));
+          if (roleSnap.exists()) {
+            const d = roleSnap.data() || {};
+            if (["editor", "viewer"].includes(d.role)) {
+              roleData = { key: account, account, role: d.role, isCreator: Boolean(d.isCreator) };
+            }
+          }
+        } else {
+          roleData = getLocalRoles()[account];
+        }
         if (!roleData || !["editor", "viewer"].includes(roleData.role)) {
-          await rejectVerifiedSession("此 Google 帳號尚未加入本機人員權限名單，請聯繫管理員。", epoch);
+          await rejectVerifiedSession("此 Google 帳號尚未加入人員權限名單，請聯繫管理員。", epoch);
           return;
         }
         await loadAllData();
@@ -973,12 +1099,16 @@
       }
       // 動態載入：SDK 或網路失敗時仍可顯示原站版面、切換主題並提示原因。
       try {
-        const [appSDK, authentication] = await Promise.all([
+        const [appSDK, authentication, firestoreMod] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
-          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js")
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js")
         ]);
+        const firebaseApp = appSDK.initializeApp(FIREBASE_CONFIG);
         authSDK = authentication;
-        firebaseAuth = authSDK.getAuth(appSDK.initializeApp(FIREBASE_CONFIG));
+        firebaseAuth = authSDK.getAuth(firebaseApp);
+        fsSDK = firestoreMod;
+        firestoreDB = fsSDK.getFirestore(firebaseApp);
         await authSDK.setPersistence(firebaseAuth, authSDK.browserSessionPersistence);
         googleProvider = new authSDK.GoogleAuthProvider();
         googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -1369,10 +1499,12 @@
 
     const isOwner = () => isEditor() && Boolean(state.roles[state.userEmail]?.isCreator);
 
-    function backupSource() { return "local"; }
+    function backupSource() { return isFirestoreReady() ? "firestore" : "local"; }
 
     function backupSourceLabel() {
-      return "目前資料來源：本機瀏覽器（不會同步至其他裝置）";
+      return isFirestoreReady()
+        ? "目前資料來源：Firebase Cloud Firestore（雲端同步）"
+        : "目前資料來源：本機瀏覽器（不會同步至其他裝置）";
     }
 
     function backupStatus(message = "", error = false) {
@@ -1537,9 +1669,21 @@
 
     async function readBackupSnapshot(session) {
       assertBackupSession(session);
-      let articles = getLocalArticles();
-      let roles = Object.values(getLocalRoles());
-      let categories = getLocalCategories();
+      let articles, roles, categories;
+      if (session.source === "firestore" && isFirestoreReady()) {
+        const [aList, rMap, cList] = await Promise.all([
+          fetchArticlesFromFirestore(),
+          fetchRolesFromFirestore(),
+          fetchCategoriesFromFirestore()
+        ]);
+        articles = aList;
+        roles = Object.values(rMap);
+        categories = cList;
+      } else {
+        articles = getLocalArticles();
+        roles = Object.values(getLocalRoles());
+        categories = getLocalCategories();
+      }
       if (!Array.isArray(categories) || !Array.isArray(articles) ||
           categories.some(name => typeof name !== "string") ||
           articles.some(item => !backupIsObject(item) || typeof item.category !== "string")) {
@@ -1749,7 +1893,30 @@
           throw new Error("資料在預覽後已變更，為避免覆蓋新資料，請重新檢查並下載備份。");
         }
         assertBackupSession(review.session);
-        persistLocalBackup(review.plan.next);
+        if (review.session.source === "firestore" && isFirestoreReady()) {
+          const nextData = review.plan.next;
+          const batch = fsSDK.writeBatch(firestoreDB);
+          if (review.mode === "replace") {
+            const existingIds = new Set(review.current.data.articles.map((a) => a.id));
+            const nextIds = new Set(nextData.articles.map((a) => a.id));
+            for (const id of existingIds) {
+              if (!nextIds.has(id)) batch.delete(fsSDK.doc(firestoreDB, "articles", id));
+            }
+          }
+          for (const art of nextData.articles) {
+            const { id, ...rest } = art;
+            batch.set(fsSDK.doc(firestoreDB, "articles", id), rest);
+          }
+          batch.set(fsSDK.doc(firestoreDB, "categories", "default"), { list: nextData.categories });
+          if (review.roles) {
+            for (const r of nextData.roles) {
+              batch.set(fsSDK.doc(firestoreDB, "users", r.key), r);
+            }
+          }
+          await batch.commit();
+        } else {
+          persistLocalBackup(review.plan.next);
+        }
         assertBackupSession(review.session);
         const next = review.plan.next;
         state.articles = next.articles;
