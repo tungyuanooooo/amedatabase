@@ -42,6 +42,7 @@
   <main id="appLayout" class="layout hidden">
     <!-- 左側搜尋、分類與標籤 -->
     <aside class="sidebar">
+      <div id="wikiSidebar">
       <h3>關鍵字搜尋</h3>
       <input id="searchInput" class="search-input" type="search" placeholder="搜尋標題、標籤或內文..." />
 
@@ -50,6 +51,16 @@
 
       <h3>標籤</h3>
       <div id="tagCloud" class="tag-cloud"></div>
+      </div>
+      <nav id="settingsSidebar" class="hidden" aria-label="設定項目">
+        <h3>設定</h3>
+        <div class="filter-list">
+          <button id="navSettingsCategories" type="button" class="filter-btn" aria-controls="categorySettings">分類管理</button>
+          <button id="navSettingsRoles" type="button" class="filter-btn" aria-controls="roleSettings">人員權限管理</button>
+          <button id="navSettingsBackup" type="button" class="filter-btn" aria-controls="backupSettings">資料備份與還原</button>
+          <button id="navSettingsGuide" type="button" class="filter-btn" aria-controls="guideSettings">使用說明與語法指南</button>
+        </div>
+      </nav>
     </aside>
 
     <!-- 右側主內容區 -->
@@ -111,10 +122,10 @@
         </div>
       </div>
 
-      <!-- 3. 設定頁面：分類管理、人員權限管理、使用說明（僅 Editor 可見） -->
+      <!-- 3. 設定頁面：依權限切換單一區塊 -->
       <div id="settingsMode" class="hidden">
         <!-- 區塊 A：分類管理 -->
-        <div class="settings-block editor-only-settings">
+        <div id="categorySettings" class="settings-block editor-only-settings hidden">
           <h2 class="section-heading">分類管理</h2>
           <p class="section-desc">
             可自由新增、重新命名或刪除資料庫分類；重新命名分類時，原有條目的分類名稱會一併自動更新。
@@ -139,7 +150,7 @@
         </div>
 
         <!-- 區塊 B：人員權限管理 -->
-        <div class="settings-block editor-only-settings">
+        <div id="roleSettings" class="settings-block editor-only-settings hidden">
           <h2 class="section-heading">人員權限管理</h2>
           <p class="section-desc">
             網站建立者可在此管理人員權限。請使用完整 Google 電子郵件；權限與資料皆會同步至 Firebase Cloud Firestore。
@@ -169,7 +180,7 @@
         </div>
 
         <!-- 區塊：手動資料備份與還原（僅 Editor） -->
-        <div class="settings-block editor-only-settings" id="backupSettings">
+        <div class="settings-block editor-only-settings hidden" id="backupSettings">
           <h2 class="section-heading">資料備份與還原</h2>
           <p id="backupSource" class="section-desc" aria-live="polite"></p>
           <div class="backup-panel">
@@ -204,7 +215,7 @@
         </div>
 
         <!-- 區塊 C：簡易使用說明 -->
-        <div class="settings-block">
+        <div id="guideSettings" class="settings-block hidden">
           <h2 class="section-heading">使用說明與語法指南</h2>
           <div class="guide-box">
             <details class="guide-section">
@@ -220,7 +231,7 @@
                 <strong>標題修改自動連動：</strong>當你修改某篇被連結詞條的標題並儲存後，其他條目內文裡的 <code>[[...]]</code> 目標標題會自動同步更新。
               </li>
               <li>
-                <strong>自動反向連結：</strong>若其他條目連結至目前條目，且目前條目的內文尚未連結回該條目，閱讀時會在內文下方自動顯示「相關參考」。移除原連結後，相關參考也會隨最新資料更新，不會寫入編輯內容。
+                <strong>自動反向連結：</strong>若 A 條目的內文輸入 <code>[[B 條目]]</code>，且 B 條目尚未連結回 A，閱讀 B 時會在內文下方自動顯示「相關參考：A 條目」，點擊即可返回 A。若雙方內文已有彼此的連結，則不重複顯示。此功能不會修改編輯內容；移除原連結後，相關參考也會自動消失。
               </li>
             </ul>
             </details>
@@ -229,13 +240,13 @@
               <summary>2. 分類、標籤與搜尋</summary>
             <ul>
               <li>
-                <strong>分類管理：</strong>可在上方「分類管理」新增、改名或刪除分類（刪除前需先確認該分類下無任何條目）。
+                <strong>分類管理：</strong>可在設定頁左側「分類管理」新增、改名或刪除分類（刪除前需先確認該分類下無任何條目）。
               </li>
               <li>
                 <strong>標籤篩選：</strong>編輯條目時可用空格或逗號分隔多個標籤（例如 <code>#帳密, #廠商</code>），點擊左側標籤可快速篩選相關議題。
               </li>
               <li>
-                <strong>即時關鍵字搜尋：</strong>左側搜尋框會同時比對標題、分類、標籤與內文純文字內容。
+                <strong>即時關鍵字搜尋：</strong>知識庫瀏覽頁左側搜尋框會同時比對標題、分類、標籤與內文純文字內容。
               </li>
             </ul>
             </details>
@@ -329,6 +340,7 @@
       selectedTag: null,
       searchQuery: "",
       currentPage: "category",
+      selectedSettingsSection: "categories",
       editingArticleId: null,
       originalEditingTitle: ""
     };
@@ -359,6 +371,8 @@
       btnBackToCategory: document.getElementById("btnBackToCategory"),
       editorMode: document.getElementById("editorMode"),
       settingsMode: document.getElementById("settingsMode"),
+      wikiSidebar: document.getElementById("wikiSidebar"),
+      settingsSidebar: document.getElementById("settingsSidebar"),
       articleTitle: document.getElementById("articleTitle"),
       articleCategory: document.getElementById("articleCategory"),
       articleTags: document.getElementById("articleTags"),
@@ -904,6 +918,7 @@
       state.selectedTag = null;
       state.searchQuery = "";
       state.currentPage = "category";
+      state.selectedSettingsSection = "categories";
       state.editingArticleId = null;
       state.originalEditingTitle = "";
       el.searchInput.value = "";
@@ -1415,10 +1430,32 @@
       });
     }
 
+    const settingsSections = [
+      { key: "categories", button: "navSettingsCategories", panel: "categorySettings", editorOnly: true },
+      { key: "roles", button: "navSettingsRoles", panel: "roleSettings", editorOnly: true },
+      { key: "backup", button: "navSettingsBackup", panel: "backupSettings", editorOnly: true },
+      { key: "guide", button: "navSettingsGuide", panel: "guideSettings", editorOnly: false }
+    ];
+
+    function renderSettingsNavigation() {
+      const allowed = settingsSections.filter(section => !section.editorOnly || isEditor());
+      if (!allowed.some(section => section.key === state.selectedSettingsSection)) {
+        state.selectedSettingsSection = allowed[0].key;
+      }
+      for (const section of settingsSections) {
+        const button = document.getElementById(section.button);
+        const panel = document.getElementById(section.panel);
+        const permitted = allowed.includes(section);
+        const active = permitted && section.key === state.selectedSettingsSection;
+        button.classList.toggle("hidden", !permitted);
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-current", active ? "true" : "false");
+        panel.classList.toggle("hidden", !active);
+      }
+    }
+
     function renderSettingsView() {
-      document.querySelectorAll(".editor-only-settings").forEach((block) => {
-        block.classList.toggle("hidden", !isEditor());
-      });
+      renderSettingsNavigation();
       renderBackupSettings();
       if (!isEditor()) return;
 
@@ -1473,7 +1510,10 @@
       el.editorMode.classList.toggle("hidden", state.currentPage !== "form");
       el.settingsMode.classList.toggle("hidden", state.currentPage !== "settings");
 
-      renderSidebar();
+      const inSettings = state.currentPage === "settings";
+      el.wikiSidebar.classList.toggle("hidden", inSettings);
+      el.settingsSidebar.classList.toggle("hidden", !inSettings);
+      if (!inSettings) renderSidebar();
       if (state.currentPage === "category") renderCategoryOverview();
       if (state.currentPage === "view") renderArticleView();
       if (state.currentPage === "settings") renderSettingsView();
@@ -1982,9 +2022,24 @@
     el.btnSettingsView.addEventListener("click", () => {
       hideCategoryWarning();
       hideSettingsWarning();
+      state.selectedSettingsSection = isEditor() ? "categories" : "guide";
       state.currentPage = "settings";
       renderAll();
+      window.scrollTo(0, 0);
     });
+
+    for (const section of settingsSections) {
+      document.getElementById(section.button).addEventListener("click", () => {
+        if (state.currentPage !== "settings" || backupBusy || (section.editorOnly && !isEditor())) return;
+        state.selectedSettingsSection = section.key;
+        renderSettingsNavigation();
+        // 小螢幕上導覽位於內容上方，切換後將區塊帶到可閱讀位置。
+        const panel = document.getElementById(section.panel);
+        const header = document.querySelector(".topbar");
+        const top = panel.getBoundingClientRect().top + window.scrollY - (header?.offsetHeight || 0) - 30;
+        window.scrollTo(0, Math.max(0, top));
+      });
+    }
 
     el.addCategoryForm.addEventListener("submit", async (e) => {
       e.preventDefault();

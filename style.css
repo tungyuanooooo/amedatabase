@@ -477,7 +477,8 @@ body.dark-mode .alert.error {
   border-bottom: 1px solid var(--border);
 }
 
-.settings-block:last-child {
+.settings-block:last-child,
+#settingsMode > .settings-block {
   border-bottom: none;
   margin-bottom: 0;
   padding-bottom: 0;
